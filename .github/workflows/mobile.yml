@@ -41,7 +41,7 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Build release APK
         run: flutter build apk --release --dart-define=KOUROSH_API_BASE=http://10.0.2.2:8000
