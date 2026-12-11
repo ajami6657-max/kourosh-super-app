@@ -19,6 +19,7 @@ uvicorn app.main:app --reload
 - Register: POST /auth/register
 - Login: POST /auth/login
 - Current account: GET /auth/me (Bearer token)
+- Update profile: PATCH /auth/me (Bearer token; `display_name` and optional HTTPS/HTTP `avatar_url`)
 
 SQLite data is stored at `./data/kourosh.db` by default. Set
 `KOUROSH_DB_PATH` to change it. For Docker Compose, persistent storage is
