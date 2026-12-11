@@ -4,4 +4,12 @@ services:
       context: ./backend
     ports:
       - "8000:8000"
+    environment:
+      KOUROSH_DB_PATH: /data/kourosh.db
+      KOUROSH_JWT_SECRET: ${KOUROSH_JWT_SECRET:?Set KOUROSH_JWT_SECRET in your environment}
+    volumes:
+      - kourosh_data:/data
     restart: unless-stopped
+
+volumes:
+  kourosh_data:
