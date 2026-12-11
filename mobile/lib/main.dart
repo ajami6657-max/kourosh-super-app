@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const apiBaseUrl = String.fromEnvironment('KOUROSH_API_BASE', defaultValue: 'http://10.0.2.2:8000');
 const brand = Color(0xFF176B5B);
@@ -45,22 +45,21 @@ class AuthGate extends StatefulWidget {
 }
 class _AuthGateState extends State<AuthGate> {
   final api = Api();
+  static const secureStorage = FlutterSecureStorage();
   String? token;
   bool loading = true;
   @override
   void initState() { super.initState(); restore(); }
   Future<void> restore() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('kourosh_token');
+    final saved = await secureStorage.read(key: 'kourosh_token');
     if (saved != null) {
       try { await api.me(saved); token = saved; }
-      catch (_) { await prefs.remove('kourosh_token'); }
+      catch (_) { await secureStorage.delete(key: 'kourosh_token'); }
     }
     if (mounted) setState(() => loading = false);
   }
   Future<void> signedIn(String value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('kourosh_token', value);
+    await secureStorage.write(key: 'kourosh_token', value: value);
     if (mounted) setState(() => token = value);
   }
   Future<void> logout() async {
