@@ -11,9 +11,13 @@ on:
     paths:
       - "mobile/**"
       - ".github/workflows/mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  analyze:
+  android:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,12 +25,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Generate Android platform project
+        run: |
+          flutter create --platforms=android --org com.ajami --project-name kourosh /tmp/kourosh_scaffold
+          cp -R /tmp/kourosh_scaffold/android ./android
+
       - name: Install dependencies
         run: flutter pub get
+
       - name: Analyze
         run: flutter analyze
+
+      - name: Build release APK
+        run: flutter build apk --release --dart-define=KOUROSH_API_BASE=http://10.0.2.2:8000
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kourosh-android-release
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
