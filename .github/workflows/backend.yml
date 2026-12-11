@@ -22,4 +22,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
-      - run: python -c "from app.main import app; assert app.title == 'KOUROSH API'"
+      - run: python -m pytest -q
