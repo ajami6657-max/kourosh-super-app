@@ -17,7 +17,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 bearer = HTTPBearer(auto_error=False)
@@ -34,6 +34,13 @@ class UserPublic(BaseModel):
     id: int
     email: str
     created_at: int
+    display_name: str | None = None
+    avatar_url: str | None = None
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=50)
+    avatar_url: HttpUrl | None = None
 
 
 def database_path() -> Path:
@@ -56,9 +63,16 @@ def init_db() -> None:
                 email TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 password_hash TEXT NOT NULL,
                 password_salt TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                display_name TEXT,
+                avatar_url TEXT
             )
         """)
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(users)")}
+        if "display_name" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+        if "avatar_url" not in columns:
+            con.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
 
 
 def password_digest(password: str, salt: bytes) -> str:
@@ -124,7 +138,7 @@ def current_user(
 
     with connect() as con:
         row = con.execute(
-            "SELECT id, email, created_at FROM users WHERE id = ?", (user_id,)
+            "SELECT id, email, created_at, display_name, avatar_url FROM users WHERE id = ?", (user_id,)
         ).fetchone()
     if row is None:
         raise unauthorized
@@ -148,7 +162,7 @@ def register(data: Credentials):
             user_id = cursor.lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    return UserPublic(id=user_id, email=email, created_at=int(time.time()))
+    return UserPublic(id=user_id, email=email, created_at=int(time.time()), display_name=None, avatar_url=None)
 
 
 @router.post("/login")
@@ -171,6 +185,31 @@ def login(data: Credentials):
 @router.get("/me", response_model=UserPublic)
 def me(user: Annotated[UserPublic, Depends(current_user)]):
     return user
+
+
+@router.patch("/me", response_model=UserPublic)
+def update_me(
+    data: ProfileUpdate,
+    user: Annotated[UserPublic, Depends(current_user)],
+):
+    changes = data.model_dump(exclude_unset=True)
+    if not changes:
+        return user
+    if "display_name" in changes and changes["display_name"] is not None:
+        changes["display_name"] = changes["display_name"].strip()
+        if not changes["display_name"]:
+            raise HTTPException(status_code=422, detail="Display name cannot be blank.")
+    if "avatar_url" in changes and changes["avatar_url"] is not None:
+        changes["avatar_url"] = str(changes["avatar_url"])
+    assignments = ", ".join(f"{key} = ?" for key in changes)
+    values = list(changes.values()) + [user.id]
+    with connect() as con:
+        con.execute(f"UPDATE users SET {assignments} WHERE id = ?", values)
+        row = con.execute(
+            "SELECT id, email, created_at, display_name, avatar_url FROM users WHERE id = ?",
+            (user.id,),
+        ).fetchone()
+    return UserPublic(**dict(row))
 
 
 init_db()
