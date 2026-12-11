@@ -32,6 +32,15 @@ def test_registration_login_and_profile():
     assert profile.status_code == 200
     assert profile.json()["email"] == email
 
+    updated = client.patch(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"display_name": "کاربر کوروش", "avatar_url": "https://example.com/avatar.png"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["display_name"] == "کاربر کوروش"
+    assert updated.json()["avatar_url"] == "https://example.com/avatar.png"
+
     bad_login = client.post("/auth/login", json={"email": email, "password": "WrongPass123"})
     assert bad_login.status_code == 401
 
