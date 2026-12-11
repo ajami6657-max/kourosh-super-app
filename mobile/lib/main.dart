@@ -63,8 +63,7 @@ class _AuthGateState extends State<AuthGate> {
     if (mounted) setState(() => token = value);
   }
   Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('kourosh_token');
+    await secureStorage.delete(key: 'kourosh_token');
     if (mounted) setState(() => token = null);
   }
   @override
