@@ -1,6 +1,6 @@
 # Kourosh Backend
 
-Initial FastAPI service.
+FastAPI backend with persistent account registration and login.
 
 ## Run locally
 
@@ -9,11 +9,26 @@ cd backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+export KOUROSH_JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 uvicorn app.main:app --reload
 ```
 
 - API root: http://127.0.0.1:8000/
 - Health: http://127.0.0.1:8000/health
 - OpenAPI docs: http://127.0.0.1:8000/docs
+- Register: POST /auth/register
+- Login: POST /auth/login
+- Current account: GET /auth/me (Bearer token)
 
-CORS is permissive for development only. Configure explicit trusted origins before production.
+SQLite data is stored at `./data/kourosh.db` by default. Set
+`KOUROSH_DB_PATH` to change it. For Docker Compose, persistent storage is
+provided by the `kourosh_data` volume.
+
+## Security notes
+
+- Passwords are stored as PBKDF2-HMAC-SHA256 hashes with random per-user salts.
+- Access tokens are HMAC-SHA256 signed and expire after seven days.
+- Set `KOUROSH_JWT_SECRET` to a unique random value of at least 32 characters.
+- Configure explicit trusted CORS origins, HTTPS, rate limiting, email verification,
+  password reset and production database backups before public launch.
+- This is an initial account foundation, not a production security audit.
