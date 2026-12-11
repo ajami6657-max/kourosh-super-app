@@ -4,7 +4,8 @@ import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const apiBaseUrl = String.fromEnvironment('KOUROSH_API_BASE', defaultValue: 'http://10.0.2.2:8000');
-const brand = Color(0xFF176B5B);
+const brand = Color(0xFF6A16B8); // Kourosh royal purple
+const gold = Color(0xFFFFC83D);
 
 void main() => runApp(const KouroshApp());
 
@@ -14,7 +15,16 @@ class KouroshApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'کوروش',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: brand), useMaterial3: true),
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: brand).copyWith(
+        primary: brand,
+        secondary: gold,
+        surface: const Color(0xFFFCF9FF),
+      ),
+      scaffoldBackgroundColor: const Color(0xFFFCF9FF),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFFFCF9FF), foregroundColor: Color(0xFF24102F)),
+      useMaterial3: true,
+    ),
     home: const Directionality(textDirection: TextDirection.rtl, child: AuthGate()),
   );
 }
@@ -110,7 +120,17 @@ class _LoginPageState extends State<LoginPage> {
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth:440), child: Form(
         key: form,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Icon(Icons.hub_rounded, size:76, color:brand),
+          Container(
+            width: 112, height: 112,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFF2A064D),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: gold, width: 2),
+              boxShadow: const [BoxShadow(color: Color(0x336A16B8), blurRadius: 22, spreadRadius: 2)],
+            ),
+            child: const Icon(Icons.account_balance_rounded, size: 64, color: gold),
+          ),
           const SizedBox(height:12),
           Text('کوروش', textAlign:TextAlign.center, style:Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height:8),
