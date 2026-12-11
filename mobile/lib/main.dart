@@ -130,7 +130,7 @@ class _LoginPageState extends State<LoginPage> {
           FilledButton(onPressed:busy?null:submit, child:Padding(padding:const EdgeInsets.all(12),
             child:busy?const SizedBox(height:20,width:20,child:CircularProgressIndicator(strokeWidth:2))
               :Text(register?'ثبت‌نام و ورود':'ورود به حساب'))),
-          TextButton(onPressed:busy?null:()=>setState(()=>{register=!register,error=null}),
+          TextButton(onPressed:busy?null:()=>setState(() { register = !register; error = null; }),
             child:Text(register?'حساب دارید؟ وارد شوید':'حساب ندارید؟ ثبت‌نام کنید')),
           const Text('نشانی سرور هنگام ساخت برنامه با KOUROSH_API_BASE تنظیم می‌شود.',
             textAlign:TextAlign.center,style:TextStyle(fontSize:11,color:Colors.grey)),
@@ -159,15 +159,15 @@ class _ProfilePageState extends State<ProfilePage> {
       final data=await widget.api.me(widget.token);
       if(!mounted)return;
       setState(() {email=data['email']?.toString();name.text=(data['display_name']??'').toString();avatar.text=(data['avatar_url']??'').toString();loading=false;});
-    } catch(e) {if(mounted)setState(()=>{error=e.toString(),loading=false});}
+    } catch(e) {if(mounted)setState(() { error = e.toString(); loading = false; });}
   }
   Future<void> save() async {
-    setState(()=>{saving=true,error=null,message=null});
+    setState(() { saving = true; error = null; message = null; });
     try {
       await widget.api.patch(widget.token, {'display_name':name.text.trim().isEmpty?null:name.text.trim(),'avatar_url':avatar.text.trim().isEmpty?null:avatar.text.trim()});
-      if(mounted)setState(()=>message='پروفایل ذخیره شد.');
-    } catch(e) {if(mounted)setState(()=>error=e.toString());}
-    finally {if(mounted)setState(()=>saving=false);}
+      if(mounted)setState(() { message = 'پروفایل ذخیره شد.'; });
+    } catch(e) {if(mounted)setState(() { error = e.toString(); });}
+    finally {if(mounted)setState(() { saving = false; });}
   }
   @override
   Widget build(BuildContext context) {
