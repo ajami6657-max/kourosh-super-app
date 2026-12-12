@@ -18,6 +18,10 @@ class ConversationCreate(BaseModel):
     participant_ids: list[int] = Field(min_length=1, max_length=99)
 
 
+class ConversationRename(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
 class MessageCreate(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
     client_message_id: str | None = Field(default=None, max_length=80)
@@ -31,6 +35,10 @@ def init_chat_db() -> None:
                 created_at INTEGER NOT NULL
             )
         """)
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(conversations)").fetchall()}
+        if "name" not in columns:
+            con.execute("ALTER TABLE conversations ADD COLUMN name TEXT")
+
         con.execute("""
             CREATE TABLE IF NOT EXISTS conversation_members (
                 conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -102,20 +110,44 @@ def create_conversation(
                     "created_at": existing["created_at"],
                 }
         now = int(time.time())
-        cursor = con.execute("INSERT INTO conversations(created_at) VALUES (?)", (now,))
+        group_name = (data.name or "").strip() or None
+        if len(member_ids) == 2:
+            group_name = None
+        cursor = con.execute("INSERT INTO conversations(created_at, name) VALUES (?, ?)", (now, group_name))
         conversation_id = cursor.lastrowid
         con.executemany(
             "INSERT INTO conversation_members(conversation_id, user_id, joined_at) VALUES (?, ?, ?)",
             [(conversation_id, member_id, now) for member_id in member_ids],
         )
-    return {"id": conversation_id, "member_ids": member_ids, "created_at": now}
+    return {"id": conversation_id, "member_ids": member_ids, "name": group_name, "created_at": now}
+
+
+@router.patch("/conversations/{conversation_id}")
+def rename_conversation(
+    conversation_id: int,
+    data: ConversationRename,
+    user: Annotated[UserPublic, Depends(current_user)],
+):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Group name cannot be blank.")
+    with connect() as con:
+        require_member(con, conversation_id, user.id)
+        member_count = con.execute(
+            "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()[0]
+        if member_count < 3:
+            raise HTTPException(status_code=400, detail="Only group conversations can be renamed.")
+        con.execute("UPDATE conversations SET name = ? WHERE id = ?", (name, conversation_id))
+    return {"id": conversation_id, "name": name}
 
 
 @router.get("/conversations")
 def list_conversations(user: Annotated[UserPublic, Depends(current_user)]):
     with connect() as con:
         rows = con.execute("""
-            SELECT c.id, c.created_at,
+            SELECT c.id, c.created_at, c.name,
                    (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) AS member_count,
                    (SELECT body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                    (SELECT created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
