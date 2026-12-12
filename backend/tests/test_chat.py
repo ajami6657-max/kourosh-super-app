@@ -161,3 +161,58 @@ def test_group_conversation_has_all_members_and_shared_messages():
     )
     assert history.status_code == 200
     assert history.json()["items"][0]["body"] == "سلام به اعضای گروه"
+
+
+
+def test_image_attachment_requires_membership_and_is_bound_to_message(tmp_path, monkeypatch):
+    from app import chat
+
+    monkeypatch.setattr(chat, "UPLOAD_DIR", tmp_path)
+    owner_id, owner_token = register_and_login("media-owner")
+    member_id, member_token = register_and_login("media-member")
+    outsider_id, outsider_token = register_and_login("media-outsider")
+
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"participant_ids": [member_id]},
+    )
+    conversation_id = created.json()["id"]
+    headers = {"Authorization": f"Bearer {owner_token}"}
+    png = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-bytes"
+
+    uploaded = client.post(
+        f"/chat/conversations/{conversation_id}/attachments",
+        headers=headers,
+        files={"file": ("sample.png", png, "image/png")},
+    )
+    assert uploaded.status_code == 201
+    attachment_id = uploaded.json()["id"]
+
+    sent = client.post(
+        f"/chat/conversations/{conversation_id}/messages",
+        headers=headers,
+        json={"body": "تصویر پیوست شد", "attachment_id": attachment_id},
+    )
+    assert sent.status_code == 201
+    assert sent.json()["attachment_id"] == attachment_id
+
+    downloaded = client.get(
+        f"/chat/attachments/{attachment_id}",
+        headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert downloaded.status_code == 200
+    assert downloaded.content == png
+
+    forbidden = client.get(
+        f"/chat/attachments/{attachment_id}",
+        headers={"Authorization": f"Bearer {outsider_token}"},
+    )
+    assert forbidden.status_code == 404
+
+    wrong_type = client.post(
+        f"/chat/conversations/{conversation_id}/attachments",
+        headers=headers,
+        files={"file": ("fake.txt", b"not-an-image", "image/png")},
+    )
+    assert wrong_type.status_code == 415
