@@ -28,6 +28,14 @@ def test_private_conversation_and_idempotent_message():
     assert created.status_code == 201
     conversation_id = created.json()["id"]
 
+    opened_again = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {alice_token}"},
+        json={"participant_ids": [bob_id]},
+    )
+    assert opened_again.status_code == 201
+    assert opened_again.json()["id"] == conversation_id
+
     sent = client.post(
         f"/chat/conversations/{conversation_id}/messages",
         headers={"Authorization": f"Bearer {alice_token}"},
