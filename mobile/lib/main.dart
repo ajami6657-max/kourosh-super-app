@@ -54,8 +54,8 @@ class Api {
     decode(await client.get(url('/chat/conversations'), headers: authHeaders(token)));
   Future<Map<String, dynamic>> searchUsers(String token, String query) async =>
     decode(await client.get(url('/chat/users/search').replace(queryParameters: {'q': query, 'limit': '20'}), headers: authHeaders(token)));
-  Future<Map<String, dynamic>> createConversation(String token, List<int> participantIds) async =>
-    decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':participantIds})));
+  Future<Map<String, dynamic>> createConversation(String token, List<int> participantIds, {String? name}) async =>
+    decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':participantIds, if (name != null && name.trim().isNotEmpty) 'name':name.trim()})));
   Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
     decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
   Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId) async =>
@@ -306,13 +306,28 @@ class _ChatHubPageState extends State<ChatHubPage> {
       final ids = selectedUserIds.toList();
       final names = users.where((raw) => ids.contains((raw as Map)['id'] as int))
           .map((raw) => ((raw as Map)['display_name'] ?? 'کاربر').toString()).toList();
-      final created = await widget.api.createConversation(widget.token, ids);
+      final nameController = TextEditingController();
+      final groupName = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('نام گروه کوروش'),
+          content: TextField(controller: nameController, autofocus: true, maxLength: 80,
+            decoration: const InputDecoration(hintText: 'مثلاً دوستان یا خانواده')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('انصراف')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, nameController.text.trim()), child: const Text('ساخت گروه')),
+          ],
+        ),
+      );
+      nameController.dispose();
+      if (groupName == null || groupName.trim().isEmpty) return;
+      final created = await widget.api.createConversation(widget.token, ids, name: groupName);
       if (!mounted) return;
       await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
         api: widget.api, token: widget.token,
         conversationId: created['id'] as int,
         currentUserId: currentUserId ?? 0,
-        title: names.length > 2 ? 'گروه: ${names.take(3).join('، ')}' : 'گروه کوروش',
+        title: (created['name'] ?? groupName).toString(),
       )));
       if (mounted) setState(() => selectedUserIds.clear());
       loadConversations();
@@ -326,7 +341,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
       api: widget.api, token: widget.token,
       conversationId: item['id'] as int,
       currentUserId: currentUserId ?? 0,
-      title: (item['member_names'] ?? 'گفتگو #${item['id']}').toString(),
+      title: (item['name'] ?? item['member_names'] ?? 'گفتگو #${item['id']}').toString(),
     )));
     loadConversations();
   }
@@ -403,7 +418,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
         return Card(
           child: ListTile(
             leading: const CircleAvatar(backgroundColor: Color(0xFFEDE0FA), child: Icon(Icons.chat_bubble_outline, color: brand)),
-            title: Text((item['member_names'] ?? 'گفتگو #${item['id']}').toString()),
+            title: Text((item['name'] ?? item['member_names'] ?? 'گفتگو #${item['id']}').toString()),
             subtitle: Text((item['last_message'] ?? 'هنوز پیامی ارسال نشده است').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.chevron_left),
             onTap: () => openConversation(item),
