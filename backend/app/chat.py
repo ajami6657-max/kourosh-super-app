@@ -98,7 +98,11 @@ def list_conversations(user: Annotated[UserPublic, Depends(current_user)]):
             SELECT c.id, c.created_at,
                    (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) AS member_count,
                    (SELECT body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
-                   (SELECT created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at
+                   (SELECT created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+                   (SELECT group_concat(COALESCE(NULLIF(trim(u.display_name), ''), 'کاربر کوروش'), '، ')
+                    FROM conversation_members cm
+                    JOIN users u ON u.id = cm.user_id
+                    WHERE cm.conversation_id = c.id AND cm.user_id != ?) AS member_names
             FROM conversations c
             JOIN conversation_members mine ON mine.conversation_id = c.id
             WHERE mine.user_id = ?
