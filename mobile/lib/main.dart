@@ -304,8 +304,6 @@ class _ChatHubPageState extends State<ChatHubPage> {
     if (selectedUserIds.length < 2) return;
     try {
       final ids = selectedUserIds.toList();
-      final names = users.where((raw) => ids.contains((raw as Map)['id'] as int))
-          .map((raw) => ((raw as Map)['display_name'] ?? 'کاربر').toString()).toList();
       final nameController = TextEditingController();
       final groupName = await showDialog<String>(
         context: context,
