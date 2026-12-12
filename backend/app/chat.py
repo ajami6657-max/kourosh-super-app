@@ -161,3 +161,35 @@ def send_message(
             FROM chat_messages WHERE id = ?
         """, (cursor.lastrowid,)).fetchone()
     return dict(row)
+
+
+
+@router.get("/users/search")
+def search_users(
+    q: str = Query(min_length=2, max_length=50),
+    limit: int = Query(default=20, ge=1, le=50),
+    user: Annotated[UserPublic, Depends(current_user)] = None,
+):
+    """Find discoverable users by public display-name prefix.
+
+    Email addresses are deliberately not returned or searched, to avoid
+    exposing private account identifiers through the discovery endpoint.
+    """
+    query = q.strip().casefold()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search query must contain at least two characters.")
+    with connect() as con:
+        rows = con.execute(
+            """
+            SELECT id, display_name
+            FROM users
+            WHERE id != ?
+              AND display_name IS NOT NULL
+              AND length(trim(display_name)) > 0
+              AND substr(lower(display_name), 1, length(?)) = lower(?)
+            ORDER BY lower(display_name), id
+            LIMIT ?
+            """,
+            (user.id, query, query, limit),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
