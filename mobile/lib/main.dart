@@ -46,6 +46,18 @@ class Api {
     decode(await client.get(url('/auth/me'), headers: {'Authorization':'Bearer $token'}));
   Future<Map<String, dynamic>> patch(String token, Map<String, dynamic> data) async =>
     decode(await client.patch(url('/auth/me'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode(data)));
+
+  Map<String, String> authHeaders(String token) => {'Authorization':'Bearer $token'};
+  Future<Map<String, dynamic>> conversations(String token) async =>
+    decode(await client.get(url('/chat/conversations'), headers: authHeaders(token)));
+  Future<Map<String, dynamic>> searchUsers(String token, String query) async =>
+    decode(await client.get(url('/chat/users/search').replace(queryParameters: {'q': query, 'limit': '20'}), headers: authHeaders(token)));
+  Future<Map<String, dynamic>> createConversation(String token, int userId) async =>
+    decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':[userId]})));
+  Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
+    decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
+  Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId) async =>
+    decode(await client.post(url('/chat/conversations/$conversationId/messages'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'body':body,'client_message_id':clientMessageId})));
 }
 
 class AuthGate extends StatefulWidget {
