@@ -107,3 +107,41 @@ def test_user_search_returns_public_profiles_only():
 
     unauthenticated = client.get("/chat/users/search", params={"q": "Ko"})
     assert unauthenticated.status_code == 401
+
+
+
+def test_group_conversation_has_all_members_and_shared_messages():
+    owner_id, owner_token = register_and_login("group-owner")
+    member_a_id, member_a_token = register_and_login("group-a")
+    member_b_id, member_b_token = register_and_login("group-b")
+
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"participant_ids": [member_a_id, member_b_id]},
+    )
+    assert created.status_code == 201
+    conversation_id = created.json()["id"]
+    assert set(created.json()["member_ids"]) == {owner_id, member_a_id, member_b_id}
+
+    for token in (owner_token, member_a_token, member_b_token):
+        inbox = client.get(
+            "/chat/conversations",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert inbox.status_code == 200
+        assert any(item["id"] == conversation_id for item in inbox.json()["items"])
+
+    sent = client.post(
+        f"/chat/conversations/{conversation_id}/messages",
+        headers={"Authorization": f"Bearer {member_a_token}"},
+        json={"body": "سلام به اعضای گروه", "client_message_id": "group-message-001"},
+    )
+    assert sent.status_code == 201
+
+    history = client.get(
+        f"/chat/conversations/{conversation_id}/messages",
+        headers={"Authorization": f"Bearer {member_b_token}"},
+    )
+    assert history.status_code == 200
+    assert history.json()["items"][0]["body"] == "سلام به اعضای گروه"
