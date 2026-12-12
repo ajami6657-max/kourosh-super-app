@@ -65,6 +65,8 @@ def test_private_conversation_and_idempotent_message():
     )
     assert conversations.status_code == 200
     assert conversations.json()["items"][0]["id"] == conversation_id
+    assert conversations.json()["items"][0]["member_names"] is not None
+
 
 
 def test_user_search_returns_public_profiles_only():
