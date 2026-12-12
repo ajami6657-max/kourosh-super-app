@@ -3,15 +3,22 @@
 This first slice stores text messages only. Media, realtime delivery and E2E
 encryption are deliberately not advertised as implemented yet.
 """
+import os
 import time
+import uuid
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.auth import UserPublic, connect, current_user
 
 router = APIRouter(prefix="/chat", tags=["messaging"])
+UPLOAD_DIR = Path(os.getenv("KOUROSH_UPLOAD_DIR", "./data/uploads"))
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 
 
 class ConversationCreate(BaseModel):
@@ -26,6 +33,7 @@ class ConversationRename(BaseModel):
 class MessageCreate(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
     client_message_id: str | None = Field(default=None, max_length=80)
+    attachment_id: str | None = Field(default=None, max_length=32)
 
 
 def init_chat_db() -> None:
@@ -61,6 +69,21 @@ def init_chat_db() -> None:
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, id)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_conversation_members_user ON conversation_members(user_id)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS chat_attachments (
+                id TEXT PRIMARY KEY,
+                conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                uploader_id INTEGER NOT NULL REFERENCES users(id),
+                original_name TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+        """)
+        message_columns = {row["name"] for row in con.execute("PRAGMA table_info(chat_messages)").fetchall()}
+        if "attachment_id" not in message_columns:
+            con.execute("ALTER TABLE chat_messages ADD COLUMN attachment_id TEXT REFERENCES chat_attachments(id)")
 
 
 def require_member(con, conversation_id: int, user_id: int) -> None:
@@ -165,6 +188,76 @@ def list_conversations(user: Annotated[UserPublic, Depends(current_user)]):
     return {"items": [dict(row) for row in rows]}
 
 
+@router.post("/conversations/{conversation_id}/attachments", status_code=201)
+async def upload_attachment(
+    conversation_id: int,
+    user: Annotated[UserPublic, Depends(current_user)],
+    file: UploadFile = File(...),
+):
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=415, detail="Only JPEG, PNG and WebP images are supported.")
+    require_member_with_connection = None
+    with connect() as con:
+        require_member(con, conversation_id, user.id)
+    data = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty.")
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be 8 MB or smaller.")
+    signatures = {
+        "image/jpeg": data.startswith(b"\\xff\\xd8\\xff"),
+        "image/png": data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        "image/webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+    }
+    if not signatures.get(content_type, False):
+        raise HTTPException(status_code=415, detail="Image content does not match its file type.")
+    attachment_id = uuid.uuid4().hex
+    suffix = ALLOWED_IMAGE_TYPES[content_type]
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    destination = UPLOAD_DIR / f"{attachment_id}{suffix}"
+    destination.write_bytes(data)
+    original_name = Path(file.filename or "image").name[:255]
+    now = int(time.time())
+    try:
+        with connect() as con:
+            con.execute(
+                """INSERT INTO chat_attachments
+                   (id, conversation_id, uploader_id, original_name, content_type, file_path, size_bytes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (attachment_id, conversation_id, user.id, original_name, content_type,
+                 str(destination), len(data), now),
+            )
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    return {"id": attachment_id, "conversation_id": conversation_id,
+            "original_name": original_name, "content_type": content_type,
+            "size_bytes": len(data), "created_at": now}
+
+
+@router.get("/attachments/{attachment_id}")
+def get_attachment(
+    attachment_id: str,
+    user: Annotated[UserPublic, Depends(current_user)],
+):
+    with connect() as con:
+        row = con.execute(
+            """SELECT a.file_path, a.content_type, a.original_name
+               FROM chat_attachments a
+               JOIN conversation_members m ON m.conversation_id = a.conversation_id
+               WHERE a.id = ? AND m.user_id = ?""",
+            (attachment_id, user.id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Attachment not found.")
+    path = Path(row["file_path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Attachment file is unavailable.")
+    return FileResponse(path, media_type=row["content_type"],
+                        filename=row["original_name"], content_disposition_type="inline")
+
+
 @router.get("/conversations/{conversation_id}/messages")
 def list_messages(
     conversation_id: int,
@@ -176,13 +269,13 @@ def list_messages(
         require_member(con, conversation_id, user.id)
         if before_id is None:
             rows = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at
+                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
                 FROM chat_messages WHERE conversation_id = ?
                 ORDER BY id DESC LIMIT ?
             """, (conversation_id, limit)).fetchall()
         else:
             rows = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at
+                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
                 FROM chat_messages WHERE conversation_id = ? AND id < ?
                 ORDER BY id DESC LIMIT ?
             """, (conversation_id, before_id, limit)).fetchall()
@@ -200,22 +293,29 @@ def send_message(
         raise HTTPException(status_code=422, detail="Message cannot be blank.")
     with connect() as con:
         require_member(con, conversation_id, user.id)
+        if data.attachment_id:
+            attachment = con.execute(
+                "SELECT conversation_id FROM chat_attachments WHERE id = ?",
+                (data.attachment_id,),
+            ).fetchone()
+            if attachment is None or attachment["conversation_id"] != conversation_id:
+                raise HTTPException(status_code=404, detail="Attachment not found in this conversation.")
         if data.client_message_id:
             existing = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at
+                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
                 FROM chat_messages WHERE sender_id = ? AND client_message_id = ?
             """, (user.id, data.client_message_id)).fetchone()
             if existing is not None:
-                if existing["conversation_id"] != conversation_id or existing["body"] != body:
+                if existing["conversation_id"] != conversation_id or existing["body"] != body or existing["attachment_id"] != data.attachment_id:
                     raise HTTPException(status_code=409, detail="Client message ID was already used.")
                 return dict(existing)
         now = int(time.time())
         cursor = con.execute("""
-            INSERT INTO chat_messages(conversation_id, sender_id, body, client_message_id, created_at)
-            VALUES (?, ?, ?, ?, ?)
-        """, (conversation_id, user.id, body, data.client_message_id, now))
+            INSERT INTO chat_messages(conversation_id, sender_id, body, client_message_id, created_at, attachment_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (conversation_id, user.id, body, data.client_message_id, now, data.attachment_id))
         row = con.execute("""
-            SELECT id, conversation_id, sender_id, body, created_at
+            SELECT id, conversation_id, sender_id, body, created_at, attachment_id
             FROM chat_messages WHERE id = ?
         """, (cursor.lastrowid,)).fetchone()
     return dict(row)
