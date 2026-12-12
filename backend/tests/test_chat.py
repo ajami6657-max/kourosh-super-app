@@ -1,12 +1,3 @@
-import os
-import tempfile
-from pathlib import Path
-
-os.environ["KOUROSH_DB_PATH"] = str(
-    Path(tempfile.gettempdir()) / f"kourosh-chat-test-{os.getpid()}.db"
-)
-os.environ["KOUROSH_JWT_SECRET"] = "test-only-secret-that-is-long-enough-123456"
-
 from fastapi.testclient import TestClient
 from app.main import app
 
