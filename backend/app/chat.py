@@ -1,6 +1,6 @@
 """Persistent, authenticated one-to-one and group messaging for Kourosh.
 
-This first slice stores text messages only. Media, realtime delivery and E2E
+This messaging slice supports text and authenticated image attachments. Realtime delivery and E2E
 encryption are deliberately not advertised as implemented yet.
 """
 import os
@@ -197,7 +197,6 @@ async def upload_attachment(
     content_type = (file.content_type or "").lower()
     if content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=415, detail="Only JPEG, PNG and WebP images are supported.")
-    require_member_with_connection = None
     with connect() as con:
         require_member(con, conversation_id, user.id)
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
@@ -206,8 +205,8 @@ async def upload_attachment(
     if len(data) > MAX_ATTACHMENT_BYTES:
         raise HTTPException(status_code=413, detail="Image must be 8 MB or smaller.")
     signatures = {
-        "image/jpeg": data.startswith(b"\\xff\\xd8\\xff"),
-        "image/png": data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+        "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
         "image/webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
     }
     if not signatures.get(content_type, False):
