@@ -54,8 +54,8 @@ class Api {
     decode(await client.get(url('/chat/conversations'), headers: authHeaders(token)));
   Future<Map<String, dynamic>> searchUsers(String token, String query) async =>
     decode(await client.get(url('/chat/users/search').replace(queryParameters: {'q': query, 'limit': '20'}), headers: authHeaders(token)));
-  Future<Map<String, dynamic>> createConversation(String token, int userId) async =>
-    decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':[userId]})));
+  Future<Map<String, dynamic>> createConversation(String token, List<int> participantIds) async =>
+    decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':participantIds})));
   Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
     decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
   Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId) async =>
@@ -240,6 +240,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
   final search = TextEditingController();
   List<dynamic> conversations = [];
   List<dynamic> users = [];
+  final Set<int> selectedUserIds = {};
   bool loading = true, searching = false;
   int? currentUserId;
   String? error;
@@ -277,7 +278,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
     setState(() { searching = true; error = null; });
     try {
       final result = await widget.api.searchUsers(widget.token, query);
-      if (mounted) setState(() { users = (result['items'] as List?) ?? []; searching = false; });
+      if (mounted) setState(() { users = (result['items'] as List?) ?? []; selectedUserIds.clear(); searching = false; });
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); searching = false; });
     }
@@ -285,7 +286,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
 
   Future<void> openUser(Map<String, dynamic> user) async {
     try {
-      final created = await widget.api.createConversation(widget.token, user['id'] as int);
+      final created = await widget.api.createConversation(widget.token, [user['id'] as int]);
       if (!mounted) return;
       await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
         api: widget.api, token: widget.token,
@@ -293,6 +294,27 @@ class _ChatHubPageState extends State<ChatHubPage> {
         currentUserId: currentUserId ?? 0,
         title: (user['display_name'] ?? 'گفتگوی جدید').toString(),
       )));
+      loadConversations();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> createGroup() async {
+    if (selectedUserIds.length < 2) return;
+    try {
+      final ids = selectedUserIds.toList();
+      final names = users.where((raw) => ids.contains((raw as Map)['id'] as int))
+          .map((raw) => ((raw as Map)['display_name'] ?? 'کاربر').toString()).toList();
+      final created = await widget.api.createConversation(widget.token, ids);
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
+        api: widget.api, token: widget.token,
+        conversationId: created['id'] as int,
+        currentUserId: currentUserId ?? 0,
+        title: names.length > 2 ? 'گروه: ${names.take(3).join('، ')}' : 'گروه کوروش',
+      )));
+      if (mounted) setState(() => selectedUserIds.clear());
       loadConversations();
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -331,14 +353,39 @@ class _ChatHubPageState extends State<ChatHubPage> {
         const Padding(padding: EdgeInsets.only(top: 18, bottom: 8), child: Text('افراد پیدا شده', style: TextStyle(fontWeight: FontWeight.bold))),
         ...users.map((raw) {
           final user = Map<String, dynamic>.from(raw as Map);
+          final userId = user['id'] as int;
           return ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+            leading: Checkbox(
+              value: selectedUserIds.contains(userId),
+              onChanged: (checked) => setState(() {
+                if (checked == true && selectedUserIds.length < 99) {
+                  selectedUserIds.add(userId);
+                } else {
+                  selectedUserIds.remove(userId);
+                }
+              }),
+            ),
             title: Text((user['display_name'] ?? 'کاربر کوروش').toString()),
-            subtitle: const Text('شروع گفت‌وگوی خصوصی'),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () => openUser(user),
+            subtitle: const Text('انتخاب برای گروه یا گفت‌وگوی خصوصی'),
+            trailing: IconButton(icon: const Icon(Icons.chat_bubble_outline), onPressed: () => openUser(user)),
+            onTap: () => setState(() {
+              if (selectedUserIds.contains(userId)) {
+                selectedUserIds.remove(userId);
+              } else if (selectedUserIds.length < 99) {
+                selectedUserIds.add(userId);
+              }
+            }),
           );
         }),
+        if (selectedUserIds.length >= 2)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.icon(
+              onPressed: createGroup,
+              icon: const Icon(Icons.group_add_outlined),
+              label: Text('ساخت گروه با ${selectedUserIds.length} عضو'),
+            ),
+          ),
       ],
       if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(error!, style: const TextStyle(color: Colors.red))),
       const Divider(height: 28),
