@@ -16,6 +16,7 @@ router = APIRouter(prefix="/chat", tags=["messaging"])
 
 class ConversationCreate(BaseModel):
     participant_ids: list[int] = Field(min_length=1, max_length=99)
+    name: str | None = Field(default=None, max_length=80)
 
 
 class ConversationRename(BaseModel):
@@ -92,7 +93,7 @@ def create_conversation(
         if len(member_ids) == 2:
             existing = con.execute(
                 """
-                SELECT c.id, c.created_at
+                SELECT c.id, c.created_at, c.name
                 FROM conversations c
                 JOIN conversation_members cm ON cm.conversation_id = c.id
                 GROUP BY c.id
@@ -108,6 +109,7 @@ def create_conversation(
                     "id": existing["id"],
                     "member_ids": member_ids,
                     "created_at": existing["created_at"],
+                    "name": existing["name"],
                 }
         now = int(time.time())
         group_name = (data.name or "").strip() or None
