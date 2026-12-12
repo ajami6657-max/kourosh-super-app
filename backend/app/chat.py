@@ -168,7 +168,7 @@ def send_message(
 def search_users(
     q: str = Query(min_length=2, max_length=50),
     limit: int = Query(default=20, ge=1, le=50),
-    user: Annotated[UserPublic, Depends(current_user)] = None,
+    user: Annotated[UserPublic, Depends(current_user)],
 ):
     """Find discoverable users by public display-name prefix.
 
