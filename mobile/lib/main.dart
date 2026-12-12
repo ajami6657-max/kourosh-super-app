@@ -31,7 +31,9 @@ class KouroshApp extends StatelessWidget {
 
 class Api {
   final client = http.Client();
-  Uri url(String path) => Uri.parse('$apiBaseUrl$path');
+  String baseUrl;
+  Api({this.baseUrl = apiBaseUrl});
+  Uri url(String path) => Uri.parse('$baseUrl$path');
   Map<String, dynamic> decode(http.Response r) {
     Map<String, dynamic> body = {};
     try { body = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>; } catch (_) {}
@@ -73,6 +75,8 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() { super.initState(); restore(); }
   Future<void> restore() async {
+    final configuredServer = await secureStorage.read(key: 'kourosh_api_base');
+    if (configuredServer != null && configuredServer.isNotEmpty) api.baseUrl = configuredServer;
     final saved = await secureStorage.read(key: 'kourosh_token');
     if (saved != null) {
       try { await api.me(saved); token = saved; }
@@ -104,13 +108,403 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 class _LoginPageState extends State<LoginPage> {
+  static const secureStorage = FlutterSecureStorage();
   final form = GlobalKey<FormState>();
+  final server = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
   bool register = false, busy = false, obscure = true;
   String? error;
   @override
-  void dispose() { email.dispose(); password.dispose(); super.dispose(); }
+  void initState() { super.initState(); server.text = widget.api.baseUrl; }
+  @override
+  void dispose() { server.dispose(); email.dispose(); password.dispose(); super.dispose(); }
+  Future<void> saveServer() async {
+    final value = server.text.trim().replaceAll(RegExp(r'/+
+    if (!form.currentState!.validate()) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final address = email.text.trim();
+      if (register) await widget.api.send('/auth/register', {'email':address,'password':password.text});
+      final result = await widget.api.send('/auth/login', {'email':address,'password':password.text});
+      final value = result['access_token'];
+      if (value is! String || value.isEmpty) throw Exception('پاسخ ورود معتبر نیست.');
+      widget.onLogin(value);
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ',''));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth:440), child: Form(
+        key: form,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            width: 112, height: 112,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFF2A064D),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: gold, width: 2),
+              boxShadow: const [BoxShadow(color: Color(0x336A16B8), blurRadius: 22, spreadRadius: 2)],
+            ),
+            child: const Icon(Icons.account_balance_rounded, size: 64, color: gold),
+          ),
+          const SizedBox(height:12),
+          Text('کوروش', textAlign:TextAlign.center, style:Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height:8),
+          Text(register ? 'ساخت حساب کاربری' : 'به کوروش خوش آمدید', textAlign:TextAlign.center),
+          const SizedBox(height:28),
+          TextFormField(controller:server, keyboardType:TextInputType.url,
+            decoration:const InputDecoration(labelText:'نشانی سرور کوروش (HTTPS)',prefixIcon:Icon(Icons.dns_outlined),hintText:'https://api.example.com')),
+          Align(alignment:Alignment.centerLeft, child:TextButton(onPressed:saveServer, child:const Text('ذخیره نشانی سرور'))),
+          if (message != null) Text(message!, style:const TextStyle(color:brand)),
+          TextFormField(controller:email, keyboardType:TextInputType.emailAddress,
+            decoration:const InputDecoration(labelText:'ایمیل',prefixIcon:Icon(Icons.email_outlined)),
+            validator:(v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim()) ? null : 'ایمیل معتبر وارد کنید.'),
+          const SizedBox(height:14),
+          TextFormField(controller:password, obscureText:obscure,
+            decoration:InputDecoration(labelText:'رمز عبور',prefixIcon:const Icon(Icons.lock_outline),
+              suffixIcon:IconButton(onPressed:()=>setState(()=>obscure=!obscure),icon:Icon(obscure?Icons.visibility:Icons.visibility_off))),
+            validator:(v)=>(v ?? '').length >= 8 ? null : 'رمز عبور باید حداقل ۸ نویسه باشد.'),
+          const SizedBox(height:12),
+          if (error != null) Text(error!,style:const TextStyle(color:Colors.red)),
+          const SizedBox(height:8),
+          FilledButton(onPressed:busy?null:submit, child:Padding(padding:const EdgeInsets.all(12),
+            child:busy?const SizedBox(height:20,width:20,child:CircularProgressIndicator(strokeWidth:2))
+              :Text(register?'ثبت‌نام و ورود':'ورود به حساب'))),
+          TextButton(onPressed:busy?null:()=>setState(() { register = !register; error = null; }),
+            child:Text(register?'حساب دارید؟ وارد شوید':'حساب ندارید؟ ثبت‌نام کنید')),
+          const Text('برای استفاده روی گوشی واقعی، نشانی HTTPS سرور فعال کوروش را وارد و ذخیره کنید.',
+            textAlign:TextAlign.center,style:TextStyle(fontSize:11,color:Colors.grey)),
+        ]),
+      )),
+    ))),
+  );
+}
+
+
+class ChatHubPage extends StatefulWidget {
+  const ChatHubPage({required this.api, required this.token, super.key});
+  final Api api;
+  final String token;
+  @override
+  State<ChatHubPage> createState() => _ChatHubPageState();
+}
+
+class _ChatHubPageState extends State<ChatHubPage> {
+  final search = TextEditingController();
+  List<dynamic> conversations = [];
+  List<dynamic> users = [];
+  bool loading = true, searching = false;
+  int? currentUserId;
+  String? error;
+
+  @override
+  void initState() { super.initState(); loadConversations(); }
+  @override
+  void dispose() { search.dispose(); super.dispose(); }
+
+  Future<void> loadConversations() async {
+    setState(() { loading = true; error = null; });
+    try {
+      final results = await Future.wait([
+        widget.api.conversations(widget.token),
+        widget.api.me(widget.token),
+      ]);
+      final result = results[0];
+      final profile = results[1];
+      if (mounted) setState(() {
+        conversations = (result['items'] as List?) ?? [];
+        currentUserId = profile['id'] as int?;
+        loading = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() { error = e.toString(); loading = false; });
+    }
+  }
+
+  Future<void> findUsers() async {
+    final query = search.text.trim();
+    if (query.length < 2) {
+      setState(() { users = []; error = 'برای جست‌وجو حداقل دو نویسه وارد کنید.'; });
+      return;
+    }
+    setState(() { searching = true; error = null; });
+    try {
+      final result = await widget.api.searchUsers(widget.token, query);
+      if (mounted) setState(() { users = (result['items'] as List?) ?? []; searching = false; });
+    } catch (e) {
+      if (mounted) setState(() { error = e.toString(); searching = false; });
+    }
+  }
+
+  Future<void> openUser(Map<String, dynamic> user) async {
+    try {
+      final created = await widget.api.createConversation(widget.token, user['id'] as int);
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
+        api: widget.api, token: widget.token,
+        conversationId: created['id'] as int,
+        currentUserId: currentUserId ?? 0,
+        title: (user['display_name'] ?? 'گفتگوی جدید').toString(),
+      )));
+      loadConversations();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> openConversation(Map<String, dynamic> item) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
+      api: widget.api, token: widget.token,
+      conversationId: item['id'] as int,
+      currentUserId: currentUserId ?? 0,
+      title: (item['member_names'] ?? 'گفتگو #${item['id']}').toString(),
+    )));
+    loadConversations();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('پیام‌رسان کوروش'), actions: [
+      IconButton(onPressed: loadConversations, icon: const Icon(Icons.refresh))
+    ]),
+    body: ListView(padding: const EdgeInsets.all(16), children: [
+      TextField(
+        controller: search,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => findUsers(),
+        decoration: InputDecoration(
+          labelText: 'جست‌وجوی افراد با نام نمایشی',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: IconButton(onPressed: searching ? null : findUsers, icon: const Icon(Icons.person_search)),
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      if (searching) const LinearProgressIndicator(),
+      if (users.isNotEmpty) ...[
+        const Padding(padding: EdgeInsets.only(top: 18, bottom: 8), child: Text('افراد پیدا شده', style: TextStyle(fontWeight: FontWeight.bold))),
+        ...users.map((raw) {
+          final user = Map<String, dynamic>.from(raw as Map);
+          return ListTile(
+            leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+            title: Text((user['display_name'] ?? 'کاربر کوروش').toString()),
+            subtitle: const Text('شروع گفت‌وگوی خصوصی'),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => openUser(user),
+          );
+        }),
+      ],
+      if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(error!, style: const TextStyle(color: Colors.red))),
+      const Divider(height: 28),
+      Row(children: [
+        const Expanded(child: Text('گفت‌وگوهای من', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))),
+        TextButton(onPressed: loadConversations, child: const Text('به‌روزرسانی')),
+      ]),
+      if (loading) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+      if (!loading && conversations.isEmpty) const Padding(
+        padding: EdgeInsets.all(24),
+        child: Text('هنوز گفت‌وگویی ندارید. نام یک کاربر را جست‌وجو کنید و پیام بدهید.', textAlign: TextAlign.center),
+      ),
+      ...conversations.map((raw) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        return Card(
+          child: ListTile(
+            leading: const CircleAvatar(backgroundColor: Color(0xFFEDE0FA), child: Icon(Icons.chat_bubble_outline, color: brand)),
+            title: Text((item['member_names'] ?? 'گفتگو #${item['id']}').toString()),
+            subtitle: Text((item['last_message'] ?? 'هنوز پیامی ارسال نشده است').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => openConversation(item),
+          ),
+        );
+      }),
+    ]),
+  );
+}
+
+class ChatThreadPage extends StatefulWidget {
+  const ChatThreadPage({required this.api, required this.token, required this.conversationId, required this.currentUserId, required this.title, super.key});
+  final Api api;
+  final String token;
+  final int conversationId;
+  final int currentUserId;
+  final String title;
+  @override
+  State<ChatThreadPage> createState() => _ChatThreadPageState();
+}
+
+class _ChatThreadPageState extends State<ChatThreadPage> {
+  final composer = TextEditingController();
+  final scroll = ScrollController();
+  List<dynamic> messages = [];
+  bool loading = true, sending = false;
+  String? error;
+
+  @override
+  void initState() { super.initState(); loadMessages(); }
+  @override
+  void dispose() { composer.dispose(); scroll.dispose(); super.dispose(); }
+
+  Future<void> loadMessages() async {
+    try {
+      final result = await widget.api.messages(widget.token, widget.conversationId);
+      if (mounted) setState(() { messages = (result['items'] as List?) ?? []; loading = false; error = null; });
+    } catch (e) {
+      if (mounted) setState(() { loading = false; error = e.toString(); });
+    }
+  }
+
+  Future<void> send() async {
+    final body = composer.text.trim();
+    if (body.isEmpty || sending) return;
+    setState(() { sending = true; error = null; });
+    try {
+      final id = '${DateTime.now().microsecondsSinceEpoch}';
+      await widget.api.sendMessage(widget.token, widget.conversationId, body, id);
+      composer.clear();
+      await loadMessages();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.title), actions: [
+      IconButton(onPressed: loadMessages, icon: const Icon(Icons.refresh), tooltip: 'دریافت پیام‌های جدید')
+    ]),
+    body: Column(children: [
+      Expanded(child: loading
+        ? const Center(child: CircularProgressIndicator())
+        : messages.isEmpty
+          ? const Center(child: Text('اولین پیام این گفت‌وگو را بفرستید.'))
+          : ListView.builder(
+              controller: scroll,
+              padding: const EdgeInsets.all(12),
+              itemCount: messages.length,
+              itemBuilder: (context, index) {
+                final item = Map<String, dynamic>.from(messages[index] as Map);
+                final mine = item['sender_id'] == widget.currentUserId;
+                return Align(
+                  alignment: mine ? Alignment.centerLeft : Alignment.centerRight,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    margin: const EdgeInsets.symmetric(vertical: 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: mine ? const Color(0xFFDCC5F3) : const Color(0xFFEDE0FA),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text((item['body'] ?? '').toString()),
+                        const SizedBox(height: 3),
+                        Text(mine ? 'شما' : 'مخاطب', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            )),
+      if (error != null) Padding(padding: const EdgeInsets.all(6), child: Text(error!, style: const TextStyle(color: Colors.red))),
+      SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+        child: Row(children: [
+          Expanded(child: TextField(
+            controller: composer,
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => send(),
+            decoration: const InputDecoration(hintText: 'پیام خود را بنویسید...', border: OutlineInputBorder()),
+          )),
+          const SizedBox(width: 8),
+          IconButton.filled(onPressed: sending ? null : send, icon: sending
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.send_rounded)),
+        ]),
+      )),
+    ]),
+  );
+}
+
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({required this.api,required this.token,required this.onLogout,super.key});
+  final Api api; final String token; final VoidCallback onLogout;
+  @override
+  State<ProfilePage> createState()=>_ProfilePageState();
+}
+class _ProfilePageState extends State<ProfilePage> {
+  final name=TextEditingController(), avatar=TextEditingController();
+  bool loading=true,saving=false;
+  String? email,error,message;
+  @override
+  void initState(){super.initState();load();}
+  @override
+  void dispose(){name.dispose();avatar.dispose();super.dispose();}
+  Future<void> load() async {
+    try {
+      final data=await widget.api.me(widget.token);
+      if(!mounted)return;
+      setState(() {email=data['email']?.toString();name.text=(data['display_name']??'').toString();avatar.text=(data['avatar_url']??'').toString();loading=false;});
+    } catch(e) {if(mounted)setState(() { error = e.toString(); loading = false; });}
+  }
+  Future<void> save() async {
+    setState(() { saving = true; error = null; message = null; });
+    try {
+      await widget.api.patch(widget.token, {'display_name':name.text.trim().isEmpty?null:name.text.trim(),'avatar_url':avatar.text.trim().isEmpty?null:avatar.text.trim()});
+      if(mounted)setState(() { message = 'پروفایل ذخیره شد.'; });
+    } catch(e) {if(mounted)setState(() { error = e.toString(); });}
+    finally {if(mounted)setState(() { saving = false; });}
+  }
+  @override
+  Widget build(BuildContext context) {
+    if(loading)return const Scaffold(body:Center(child:CircularProgressIndicator()));
+    return Scaffold(appBar:AppBar(title:const Text('حساب کاربری'),actions:[IconButton(onPressed:widget.onLogout,icon:const Icon(Icons.logout))]),
+      body:ListView(padding:const EdgeInsets.all(24),children:[
+        const CircleAvatar(radius:40,child:Icon(Icons.person_outline,size:44)),
+        const SizedBox(height:12),
+        Text(email??'',textAlign:TextAlign.center),
+        const SizedBox(height:24),
+        TextField(controller:name,maxLength:50,decoration:const InputDecoration(labelText:'نام نمایشی',prefixIcon:Icon(Icons.badge_outlined))),
+        const SizedBox(height:12),
+        TextField(controller:avatar,keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'نشانی تصویر پروفایل (اختیاری)',prefixIcon:Icon(Icons.image_outlined))),
+        if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+        if(message!=null)Text(message!,style:const TextStyle(color:brand)),
+        const SizedBox(height:12),
+        FilledButton(onPressed:saving?null:save,child:saving?const CircularProgressIndicator():const Text('ذخیره پروفایل')),
+        const SizedBox(height:24),
+        ListTile(
+          leading: const Icon(Icons.chat_outlined),
+          title: const Text('پیام‌رسان کوروش'),
+          subtitle: const Text('جست‌وجوی افراد و گفت‌وگوی متنی'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => ChatHubPage(api: widget.api, token: widget.token),
+          )),
+        ),
+        const ListTile(leading:Icon(Icons.people_outline),title:Text('شبکه اجتماعی'),subtitle:Text('در مرحله توسعه')),
+        const ListTile(leading:Icon(Icons.smart_toy_outlined),title:Text('دستیار هوشمند'),subtitle:Text('در مرحله توسعه')),
+      ]));
+  }
+}
+), '');
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      setState(() => error = 'نشانی سرور باید معتبر و با https:// شروع شود.');
+      return;
+    }
+    await secureStorage.write(key: 'kourosh_api_base', value: value);
+    widget.api.baseUrl = value;
+    if (mounted) setState(() { error = null; message = 'نشانی سرور ذخیره شد.'; });
+  }
+  String? message;
   Future<void> submit() async {
     if (!form.currentState!.validate()) return;
     setState(() { busy = true; error = null; });
