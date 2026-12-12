@@ -81,6 +81,26 @@ def create_conversation(
         ).fetchall()
         if len(rows) != len(member_ids):
             raise HTTPException(status_code=404, detail="One or more users were not found.")
+        if len(member_ids) == 2:
+            existing = con.execute(
+                """
+                SELECT c.id, c.created_at
+                FROM conversations c
+                JOIN conversation_members cm ON cm.conversation_id = c.id
+                GROUP BY c.id
+                HAVING COUNT(*) = 2
+                   AND SUM(CASE WHEN cm.user_id IN (?, ?) THEN 1 ELSE 0 END) = 2
+                ORDER BY c.id
+                LIMIT 1
+                """,
+                (member_ids[0], member_ids[1]),
+            ).fetchone()
+            if existing is not None:
+                return {
+                    "id": existing["id"],
+                    "member_ids": member_ids,
+                    "created_at": existing["created_at"],
+                }
         now = int(time.time())
         cursor = con.execute("INSERT INTO conversations(created_at) VALUES (?)", (now,))
         conversation_id = cursor.lastrowid
