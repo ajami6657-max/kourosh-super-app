@@ -56,6 +56,8 @@ class Api {
     decode(await client.get(url('/chat/users/search').replace(queryParameters: {'q': query, 'limit': '20'}), headers: authHeaders(token)));
   Future<Map<String, dynamic>> createConversation(String token, List<int> participantIds, {String? name}) async =>
     decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':participantIds, if (name != null && name.trim().isNotEmpty) 'name':name.trim()})));
+  Future<Map<String, dynamic>> renameConversation(String token, int conversationId, String name) async =>
+    decode(await client.patch(url('/chat/conversations/$conversationId'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'name':name.trim()})));
   Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
     decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
   Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId) async =>
@@ -326,6 +328,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
         conversationId: created['id'] as int,
         currentUserId: currentUserId ?? 0,
         title: (created['name'] ?? groupName).toString(),
+        isGroup: true,
       )));
       if (mounted) setState(() => selectedUserIds.clear());
       loadConversations();
@@ -340,6 +343,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
       conversationId: item['id'] as int,
       currentUserId: currentUserId ?? 0,
       title: (item['name'] ?? item['member_names'] ?? 'گفتگو #${item['id']}').toString(),
+      isGroup: (item['member_count'] as int? ?? 2) >= 3,
     )));
     loadConversations();
   }
@@ -428,12 +432,13 @@ class _ChatHubPageState extends State<ChatHubPage> {
 }
 
 class ChatThreadPage extends StatefulWidget {
-  const ChatThreadPage({required this.api, required this.token, required this.conversationId, required this.currentUserId, required this.title, super.key});
+  const ChatThreadPage({required this.api, required this.token, required this.conversationId, required this.currentUserId, required this.title, this.isGroup = false, super.key});
   final Api api;
   final String token;
   final int conversationId;
   final int currentUserId;
   final String title;
+  final bool isGroup;
   @override
   State<ChatThreadPage> createState() => _ChatThreadPageState();
 }
@@ -444,9 +449,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   List<dynamic> messages = [];
   bool loading = true, sending = false;
   String? error;
+  late String title;
 
   @override
-  void initState() { super.initState(); loadMessages(); }
+  void initState() { super.initState(); title = widget.title; loadMessages(); }
   @override
   void dispose() { composer.dispose(); scroll.dispose(); super.dispose(); }
 
@@ -456,6 +462,30 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       if (mounted) setState(() { messages = (result['items'] as List?) ?? []; loading = false; error = null; });
     } catch (e) {
       if (mounted) setState(() { loading = false; error = e.toString(); });
+    }
+  }
+
+  Future<void> renameGroup() async {
+    final controller = TextEditingController(text: title);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تغییر نام گروه'),
+        content: TextField(controller: controller, autofocus: true, maxLength: 80,
+          decoration: const InputDecoration(labelText: 'نام جدید گروه')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('انصراف')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('ذخیره')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (newName == null || newName.trim().isEmpty || newName.trim() == title) return;
+    try {
+      final result = await widget.api.renameConversation(widget.token, widget.conversationId, newName);
+      if (mounted) setState(() { title = (result['name'] ?? newName).toString(); error = null; });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
     }
   }
 
@@ -477,7 +507,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title), actions: [
+    appBar: AppBar(title: Text(title), actions: [
+      if (widget.isGroup) IconButton(onPressed: renameGroup, icon: const Icon(Icons.edit_outlined), tooltip: 'تغییر نام گروه'),
       IconButton(onPressed: loadMessages, icon: const Icon(Icons.refresh), tooltip: 'دریافت پیام‌های جدید')
     ]),
     body: Column(children: [
