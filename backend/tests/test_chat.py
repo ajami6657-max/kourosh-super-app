@@ -118,10 +118,26 @@ def test_group_conversation_has_all_members_and_shared_messages():
     created = client.post(
         "/chat/conversations",
         headers={"Authorization": f"Bearer {owner_token}"},
-        json={"participant_ids": [member_a_id, member_b_id]},
+        json={"participant_ids": [member_a_id, member_b_id], "name": "Kourosh Friends"},
     )
     assert created.status_code == 201
     conversation_id = created.json()["id"]
+    assert created.json()["name"] == "Kourosh Friends"
+
+    renamed = client.patch(
+        f"/chat/conversations/{conversation_id}",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"name": "Family Group"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Family Group"
+
+    persisted = client.get(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    group_item = next(item for item in persisted.json()["items"] if item["id"] == conversation_id)
+    assert group_item["name"] == "Family Group"
     assert set(created.json()["member_ids"]) == {owner_id, member_a_id, member_b_id}
 
     for token in (owner_token, member_a_token, member_b_token):
