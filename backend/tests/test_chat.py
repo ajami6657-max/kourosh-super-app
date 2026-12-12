@@ -179,7 +179,7 @@ def test_image_attachment_requires_membership_and_is_bound_to_message(tmp_path, 
     )
     conversation_id = created.json()["id"]
     headers = {"Authorization": f"Bearer {owner_token}"}
-    png = b"\\x89PNG\\r\\n\\x1a\\n" + b"test-image-bytes"
+    png = b"\x89PNG\r\n\x1a\n" + b"test-image-bytes"
 
     uploaded = client.post(
         f"/chat/conversations/{conversation_id}/attachments",
