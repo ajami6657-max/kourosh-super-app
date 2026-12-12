@@ -64,3 +64,35 @@ def test_private_conversation_and_idempotent_message():
     )
     assert conversations.status_code == 200
     assert conversations.json()["items"][0]["id"] == conversation_id
+
+
+def test_user_search_returns_public_profiles_only():
+    alice_id, alice_token = register_and_login("search-alice")
+    bob_id, bob_token = register_and_login("search-bob")
+
+    updated = client.patch(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {bob_token}"},
+        json={"display_name": "KouroshFriend"},
+    )
+    assert updated.status_code == 200
+
+    found = client.get(
+        "/chat/users/search",
+        params={"q": "Kourosh"},
+        headers={"Authorization": f"Bearer {alice_token}"},
+    )
+    assert found.status_code == 200
+    assert found.json()["items"] == [{"id": bob_id, "display_name": "KouroshFriend"}]
+    assert "email" not in found.json()["items"][0]
+
+    own_search = client.get(
+        "/chat/users/search",
+        params={"q": "search-alice"},
+        headers={"Authorization": f"Bearer {alice_token}"},
+    )
+    assert own_search.status_code == 200
+    assert all(item["id"] != alice_id for item in own_search.json()["items"])
+
+    unauthenticated = client.get("/chat/users/search", params={"q": "Ko"})
+    assert unauthenticated.status_code == 401
