@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import 'bazarino_page.dart';
 
 const apiBaseUrl = String.fromEnvironment('KOUROSH_API_BASE', defaultValue: 'http://10.0.2.2:8000');
 const brand = Color(0xFF6A16B8); // Kourosh royal purple
@@ -661,6 +662,15 @@ class _ProfilePageState extends State<ProfilePage> {
           trailing: const Icon(Icons.chevron_left),
           onTap: () => Navigator.push(context, MaterialPageRoute(
             builder: (_) => ChatHubPage(api: widget.api, token: widget.token),
+          )),
+        ),
+        ListTile(
+          leading: const Icon(Icons.storefront_outlined, color: Color(0xFFD6A53B)),
+          title: const Text('بازارینو'),
+          subtitle: const Text('خریدوفروش، جست‌وجوی کالا و آگهی‌ها'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => const BazarinoPage(),
           )),
         ),
         const ListTile(leading:Icon(Icons.people_outline),title:Text('شبکه اجتماعی'),subtitle:Text('در مرحله توسعه')),
