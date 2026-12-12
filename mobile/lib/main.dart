@@ -186,6 +186,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
   List<dynamic> conversations = [];
   List<dynamic> users = [];
   bool loading = true, searching = false;
+  int? currentUserId;
   String? error;
 
   @override
@@ -196,8 +197,17 @@ class _ChatHubPageState extends State<ChatHubPage> {
   Future<void> loadConversations() async {
     setState(() { loading = true; error = null; });
     try {
-      final result = await widget.api.conversations(widget.token);
-      if (mounted) setState(() { conversations = (result['items'] as List?) ?? []; loading = false; });
+      final results = await Future.wait([
+        widget.api.conversations(widget.token),
+        widget.api.me(widget.token),
+      ]);
+      final result = results[0];
+      final profile = results[1];
+      if (mounted) setState(() {
+        conversations = (result['items'] as List?) ?? [];
+        currentUserId = profile['id'] as int?;
+        loading = false;
+      });
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); loading = false; });
     }
@@ -225,6 +235,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
         api: widget.api, token: widget.token,
         conversationId: created['id'] as int,
+        currentUserId: currentUserId ?? 0,
         title: (user['display_name'] ?? 'گفتگوی جدید').toString(),
       )));
       loadConversations();
@@ -237,7 +248,8 @@ class _ChatHubPageState extends State<ChatHubPage> {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatThreadPage(
       api: widget.api, token: widget.token,
       conversationId: item['id'] as int,
-      title: 'گفتگو #${item['id']}',
+      currentUserId: currentUserId ?? 0,
+      title: (item['member_names'] ?? 'گفتگو #${item['id']}').toString(),
     )));
     loadConversations();
   }
@@ -289,7 +301,7 @@ class _ChatHubPageState extends State<ChatHubPage> {
         return Card(
           child: ListTile(
             leading: const CircleAvatar(backgroundColor: Color(0xFFEDE0FA), child: Icon(Icons.chat_bubble_outline, color: brand)),
-            title: Text('گفتگو #${item['id']}'),
+            title: Text((item['member_names'] ?? 'گفتگو #${item['id']}').toString()),
             subtitle: Text((item['last_message'] ?? 'هنوز پیامی ارسال نشده است').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.chevron_left),
             onTap: () => openConversation(item),
@@ -301,10 +313,11 @@ class _ChatHubPageState extends State<ChatHubPage> {
 }
 
 class ChatThreadPage extends StatefulWidget {
-  const ChatThreadPage({required this.api, required this.token, required this.conversationId, required this.title, super.key});
+  const ChatThreadPage({required this.api, required this.token, required this.conversationId, required this.currentUserId, required this.title, super.key});
   final Api api;
   final String token;
   final int conversationId;
+  final int currentUserId;
   final String title;
   @override
   State<ChatThreadPage> createState() => _ChatThreadPageState();
@@ -363,14 +376,25 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
               itemCount: messages.length,
               itemBuilder: (context, index) {
                 final item = Map<String, dynamic>.from(messages[index] as Map);
+                final mine = item['sender_id'] == widget.currentUserId;
                 return Align(
-                  alignment: Alignment.centerRight,
+                  alignment: mine ? Alignment.centerLeft : Alignment.centerRight,
                   child: Container(
                     constraints: const BoxConstraints(maxWidth: 320),
                     margin: const EdgeInsets.symmetric(vertical: 5),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(color: const Color(0xFFEDE0FA), borderRadius: BorderRadius.circular(16)),
-                    child: Text((item['body'] ?? '').toString()),
+                    decoration: BoxDecoration(
+                      color: mine ? const Color(0xFFDCC5F3) : const Color(0xFFEDE0FA),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text((item['body'] ?? '').toString()),
+                        const SizedBox(height: 3),
+                        Text(mine ? 'شما' : 'مخاطب', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                      ],
+                    ),
                   ),
                 );
               },
