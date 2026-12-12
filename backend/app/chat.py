@@ -127,7 +127,7 @@ def list_conversations(user: Annotated[UserPublic, Depends(current_user)]):
             JOIN conversation_members mine ON mine.conversation_id = c.id
             WHERE mine.user_id = ?
             ORDER BY COALESCE(last_message_at, c.created_at) DESC, c.id DESC
-        """, (user.id,)).fetchall()
+        """, (user.id, user.id)).fetchall()
     return {"items": [dict(row) for row in rows]}
 
 
