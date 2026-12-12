@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:image_picker/image_picker.dart';
 
 const apiBaseUrl = String.fromEnvironment('KOUROSH_API_BASE', defaultValue: 'http://10.0.2.2:8000');
 const brand = Color(0xFF6A16B8); // Kourosh royal purple
@@ -60,8 +61,15 @@ class Api {
     decode(await client.patch(url('/chat/conversations/$conversationId'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'name':name.trim()})));
   Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
     decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
-  Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId) async =>
-    decode(await client.post(url('/chat/conversations/$conversationId/messages'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'body':body,'client_message_id':clientMessageId})));
+  Future<Map<String, dynamic>> uploadImage(String token, int conversationId, String fileName, List<int> bytes) async {
+    final request = http.MultipartRequest('POST', url('/chat/conversations/$conversationId/attachments'));
+    request.headers.addAll(authHeaders(token));
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+    final streamed = await request.send();
+    return decode(await http.Response.fromStream(streamed));
+  }
+  Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId, {String? attachmentId}) async =>
+    decode(await client.post(url('/chat/conversations/$conversationId/messages'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'body':body,'client_message_id':clientMessageId, if (attachmentId != null) 'attachment_id':attachmentId})));
 }
 
 class AuthGate extends StatefulWidget {
@@ -447,7 +455,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final composer = TextEditingController();
   final scroll = ScrollController();
   List<dynamic> messages = [];
-  bool loading = true, sending = false;
+  bool loading = true, sending = false, uploadingImage = false;
   String? error;
   late String title;
 
@@ -486,6 +494,22 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       if (mounted) setState(() { title = (result['name'] ?? newName).toString(); error = null; });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> pickAndSendImage() async {
+    if (uploadingImage || sending) return;
+    try {
+      final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 1920);
+      if (picked == null) return;
+      setState(() { uploadingImage = true; error = null; });
+      final uploaded = await widget.api.uploadImage(widget.token, widget.conversationId, picked.name, await picked.readAsBytes());
+      await widget.api.sendMessage(widget.token, widget.conversationId, 'تصویر', '${DateTime.now().microsecondsSinceEpoch}', attachmentId: uploaded['id'] as String);
+      await loadMessages();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => uploadingImage = false);
     }
   }
 
@@ -536,7 +560,19 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text((item['body'] ?? '').toString()),
+                        if (item['attachment_id'] is String) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              widget.api.url('/chat/attachments/${item['attachment_id']}').toString(),
+                              headers: widget.api.authHeaders(widget.token),
+                              width: 220, height: 180, fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ممکن نیست'))),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                        if ((item['body'] ?? '').toString() != 'تصویر') Text((item['body'] ?? '').toString()),
                         const SizedBox(height: 3),
                         Text(mine ? 'شما' : 'مخاطب', style: const TextStyle(fontSize: 10, color: Colors.black54)),
                       ],
@@ -549,6 +585,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       SafeArea(top: false, child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
         child: Row(children: [
+          IconButton(
+            onPressed: uploadingImage || sending ? null : pickAndSendImage,
+            tooltip: 'ارسال تصویر',
+            icon: uploadingImage ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.image_outlined),
+          ),
           Expanded(child: TextField(
             controller: composer,
             minLines: 1,
