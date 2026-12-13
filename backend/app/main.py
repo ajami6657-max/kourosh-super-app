@@ -1,8 +1,17 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import router as auth_router
 from app.chat import router as chat_router
+
+
+def configured_cors_origins() -> list[str]:
+    """Read an explicit comma-separated allowlist; empty means no browser origins."""
+    raw = os.getenv("KOUROSH_CORS_ORIGINS", "")
+    return sorted({origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()})
+
 
 app = FastAPI(
     title="KOUROSH API",
@@ -10,13 +19,14 @@ app = FastAPI(
     version="0.3.0",
 )
 
-# Development-friendly CORS. Restrict allowed origins before production deployment.
+# Native Android clients are not governed by browser CORS. Browser clients must
+# be explicitly allowlisted through KOUROSH_CORS_ORIGINS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=configured_cors_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth_router)
