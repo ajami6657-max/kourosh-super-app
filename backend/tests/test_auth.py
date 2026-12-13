@@ -40,3 +40,26 @@ def test_registration_login_and_profile():
 def test_profile_requires_token():
     response = client.get("/auth/me")
     assert response.status_code == 401
+
+
+def test_cors_origins_are_explicit_and_normalized(monkeypatch):
+    from app.main import configured_cors_origins
+
+    monkeypatch.setenv(
+        "KOUROSH_CORS_ORIGINS",
+        " https://app.example.com/ ,https://admin.example.com,https://app.example.com ",
+    )
+    assert configured_cors_origins() == [
+        "https://admin.example.com",
+        "https://app.example.com",
+    ]
+
+
+def test_cors_is_closed_by_default():
+    from app.main import app
+
+    middleware = next(
+        item for item in app.user_middleware
+        if item.cls.__name__ == "CORSMiddleware"
+    )
+    assert middleware.kwargs["allow_origins"] == []
