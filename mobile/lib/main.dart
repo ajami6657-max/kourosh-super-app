@@ -194,7 +194,16 @@ class _LoginPageState extends State<LoginPage> {
               border: Border.all(color: gold, width: 2),
               boxShadow: const [BoxShadow(color: Color(0x336A16B8), blurRadius: 22, spreadRadius: 2)],
             ),
-            child: const Icon(Icons.account_balance_rounded, size: 64, color: gold),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Image.asset(
+                'assets/kourosh_app_icon-1.png',
+                width: 104,
+                height: 104,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Icon(Icons.account_balance_rounded, size: 64, color: gold),
+              ),
+            ),
           ),
           const SizedBox(height:12),
           Text('کوروش', textAlign:TextAlign.center, style:Theme.of(context).textTheme.headlineMedium),
