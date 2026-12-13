@@ -195,15 +195,21 @@ class _BazarinoPageState extends State<BazarinoPage> {
                         dialogError = null;
                       });
                       try {
+                        // Bazarino's NestJS DTOs are strict: registration accepts
+                        // email/phone + displayName, while login accepts identifier only.
+                        // Sending email/phone during login is rejected by forbidNonWhitelisted.
                         final payload = <String, dynamic>{'password': pass};
-                        if (id.contains('@')) {
-                          payload['email'] = id;
+                        if (register) {
+                          if (id.contains('@')) {
+                            payload['email'] = id;
+                          } else {
+                            payload['phone'] = id;
+                          }
+                          payload['displayName'] = displayName.text.trim();
                         } else {
-                          payload['phone'] = id;
+                          payload['identifier'] = id;
                         }
-                        if (register) payload['displayName'] = displayName.text.trim();
                         final endpoint = register ? 'register' : 'login';
-                        if (!register) payload['identifier'] = id;
                         final response = await http
                             .post(
                               Uri.parse('${_apiRoot()}/auth/$endpoint'),
