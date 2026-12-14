@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.auth import UserPublic, connect, current_user
+from app.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["messaging"])
 UPLOAD_DIR = Path(os.getenv("KOUROSH_UPLOAD_DIR", "./data/uploads"))
@@ -285,8 +286,10 @@ def list_messages(
 def send_message(
     conversation_id: int,
     data: MessageCreate,
+    request: Request,
     user: Annotated[UserPublic, Depends(current_user)],
 ):
+    enforce_rate_limit(request, "chat-send", 30, 60, identity=f"user:{user.id}")
     body = data.body.strip()
     if not body:
         raise HTTPException(status_code=422, detail="Message cannot be blank.")
