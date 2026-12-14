@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -37,6 +38,19 @@ class Api {
   String baseUrl;
   Api({this.baseUrl = apiBaseUrl});
   Uri url(String path) => Uri.parse('$baseUrl$path');
+  Uri websocketUrl(String path) {
+    final uri = Uri.parse('$baseUrl$path');
+    return uri.replace(scheme: uri.scheme == 'https' ? 'wss' : 'ws');
+  }
+  Future<WebSocket> connectConversationSocket(String token, int conversationId, int afterId) =>
+    WebSocket.connect(
+      websocketUrl('/chat/ws/$conversationId').toString(),
+      headers: authHeaders(token),
+      pingInterval: const Duration(seconds: 25),
+    ).then((socket) {
+      socket.add(jsonEncode({'type': 'auth', 'token': token, 'after_id': afterId}));
+      return socket;
+    });
   Map<String, dynamic> decode(http.Response r) {
     Map<String, dynamic> body = {};
     try { body = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>; } catch (_) {}
@@ -467,7 +481,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final scroll = ScrollController();
   List<dynamic> messages = [];
   bool loading = true, sending = false, uploadingImage = false, _refreshing = false;
+  bool _socketConnecting = false;
   Timer? _refreshTimer;
+  WebSocket? _socket;
+  StreamSubscription<dynamic>? _socketSubscription;
   String? error;
   late String title;
 
@@ -475,16 +492,66 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   void initState() {
     super.initState();
     title = widget.title;
-    loadMessages();
-    // Lightweight foreground polling: no background service or always-on socket.
-    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) => loadMessages(silent: true));
+    loadMessages().then((_) => connectSocket());
+    // WebSocket is primary; periodic REST refresh remains as a weak-network recovery path.
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_socket == null || _socket!.readyState != WebSocket.open) {
+        connectSocket();
+      } else {
+        loadMessages(silent: true);
+      }
+    });
   }
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _socketSubscription?.cancel();
+    _socket?.close();
     composer.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> connectSocket() async {
+    if (_socketConnecting || !mounted || widget.api.baseUrl.isEmpty) return;
+    if (_socket != null && _socket!.readyState == WebSocket.open) return;
+    _socketConnecting = true;
+    try {
+      final lastId = messages.isEmpty
+        ? 0
+        : messages.map((item) => (item as Map)['id'] as int).reduce((a, b) => a > b ? a : b);
+      final socket = await widget.api.connectConversationSocket(
+        widget.token, widget.conversationId, lastId,
+      );
+      if (!mounted) {
+        await socket.close();
+        return;
+      }
+      _socket = socket;
+      _socketSubscription = socket.listen((dynamic raw) {
+        try {
+          final event = jsonDecode(raw as String) as Map<String, dynamic>;
+          if (event['type'] != 'message' || event['message'] is! Map) return;
+          final incoming = Map<String, dynamic>.from(event['message'] as Map);
+          if (!mounted || messages.any((item) => (item as Map)['id'] == incoming['id'])) return;
+          setState(() {
+            messages = [...messages, incoming];
+            loading = false;
+            error = null;
+          });
+        } catch (_) {
+          // Ignore malformed frames; REST refresh remains available.
+        }
+      }, onError: (_) {
+        _socket = null;
+      }, onDone: () {
+        _socket = null;
+      });
+    } catch (_) {
+      _socket = null;
+    } finally {
+      _socketConnecting = false;
+    }
   }
 
   Future<void> loadMessages({bool silent = false}) async {
