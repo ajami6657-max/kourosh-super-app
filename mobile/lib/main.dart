@@ -75,8 +75,12 @@ class Api {
     decode(await client.post(url('/chat/conversations'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'participant_ids':participantIds, if (name != null && name.trim().isNotEmpty) 'name':name.trim()})));
   Future<Map<String, dynamic>> renameConversation(String token, int conversationId, String name) async =>
     decode(await client.patch(url('/chat/conversations/$conversationId'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'name':name.trim()})));
-  Future<Map<String, dynamic>> messages(String token, int conversationId) async =>
-    decode(await client.get(url('/chat/conversations/$conversationId/messages'), headers: authHeaders(token)));
+  Future<Map<String, dynamic>> messages(String token, int conversationId, {int? beforeId}) async {
+    final endpoint = url('/chat/conversations/$conversationId/messages').replace(
+      queryParameters: {'limit': '50', if (beforeId != null) 'before_id': '$beforeId'},
+    );
+    return decode(await client.get(endpoint, headers: authHeaders(token)));
+  }
   Future<Map<String, dynamic>> uploadImage(String token, int conversationId, String fileName, List<int> bytes) async {
     final request = http.MultipartRequest('POST', url('/chat/conversations/$conversationId/attachments'));
     request.headers.addAll(authHeaders(token));
@@ -481,6 +485,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final scroll = ScrollController();
   List<dynamic> messages = [];
   bool loading = true, sending = false, uploadingImage = false, _refreshing = false;
+  bool loadingOlder = false, hasOlderMessages = true;
   bool _socketConnecting = false;
   Timer? _refreshTimer;
   WebSocket? _socket;
@@ -559,8 +564,16 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     _refreshing = true;
     try {
       final result = await widget.api.messages(widget.token, widget.conversationId);
+      final fetched = (result['items'] as List?) ?? [];
       if (mounted) setState(() {
-        messages = (result['items'] as List?) ?? [];
+        final knownIds = messages.map((item) => (item as Map)['id']).toSet();
+        final merged = [...messages];
+        for (final item in fetched) {
+          if (!knownIds.contains((item as Map)['id'])) merged.add(item);
+        }
+        merged.sort((a, b) => ((a as Map)['id'] as int).compareTo((b as Map)['id'] as int));
+        messages = merged;
+        hasOlderMessages = fetched.length >= 50;
         loading = false;
         if (!silent) error = null;
       });
@@ -571,6 +584,40 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       });
     } finally {
       _refreshing = false;
+    }
+  }
+
+  Future<void> loadOlderMessages() async {
+    if (loadingOlder || !hasOlderMessages || messages.isEmpty) return;
+    final firstId = (messages.first as Map)['id'] as int;
+    final oldMaxExtent = scroll.hasClients ? scroll.position.maxScrollExtent : 0.0;
+    final oldOffset = scroll.hasClients ? scroll.offset : 0.0;
+    setState(() => loadingOlder = true);
+    try {
+      final result = await widget.api.messages(
+        widget.token, widget.conversationId, beforeId: firstId,
+      );
+      final older = (result['items'] as List?) ?? [];
+      if (!mounted) return;
+      setState(() {
+        final existing = messages.map((item) => (item as Map)['id']).toSet();
+        final additions = older.where((item) => !existing.contains((item as Map)['id'])).toList();
+        messages = [...additions, ...messages];
+        hasOlderMessages = older.length >= 50;
+        error = null;
+      });
+      if (older.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && scroll.hasClients) {
+            final addedExtent = scroll.position.maxScrollExtent - oldMaxExtent;
+            scroll.jumpTo((oldOffset + addedExtent).clamp(0.0, scroll.position.maxScrollExtent));
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => loadingOlder = false);
     }
   }
 
@@ -637,6 +684,17 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       IconButton(onPressed: loadMessages, icon: const Icon(Icons.refresh), tooltip: 'دریافت پیام‌های جدید')
     ]),
     body: Column(children: [
+      if (!loading && messages.isNotEmpty && hasOlderMessages)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: TextButton.icon(
+            onPressed: loadingOlder ? null : loadOlderMessages,
+            icon: loadingOlder
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.history),
+            label: Text(loadingOlder ? 'در حال دریافت...' : 'پیام‌های قدیمی‌تر'),
+          ),
+        ),
       Expanded(child: loading
         ? const Center(child: CircularProgressIndicator())
         : messages.isEmpty
