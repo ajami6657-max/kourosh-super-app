@@ -198,9 +198,11 @@ def list_conversations(user: Annotated[UserPublic, Depends(current_user)]):
 @router.post("/conversations/{conversation_id}/attachments", status_code=201)
 async def upload_attachment(
     conversation_id: int,
+    request: Request,
     user: Annotated[UserPublic, Depends(current_user)],
     file: UploadFile = File(...),
 ):
+    enforce_rate_limit(request, "chat-upload", 10, 10 * 60, identity=f"user:{user.id}")
     content_type = (file.content_type or "").lower()
     if content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(status_code=415, detail="Only JPEG, PNG and WebP images are supported.")
