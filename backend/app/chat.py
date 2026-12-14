@@ -18,6 +18,11 @@ from app.auth import UserPublic, connect, current_user, user_from_token
 from app.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["messaging"])
+MAX_ACTIVE_WEBSOCKETS = 500
+MAX_USER_WEBSOCKETS = 5
+_ACTIVE_WEBSOCKETS = 0
+_USER_WEBSOCKETS: dict[int, int] = {}
+_WEBSOCKET_LOCK = asyncio.Lock()
 UPLOAD_DIR = Path(os.getenv("KOUROSH_UPLOAD_DIR", "./data/uploads"))
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
@@ -364,7 +369,9 @@ async def conversation_socket(websocket: WebSocket, conversation_id: int):
     A short database poll keeps this single-process implementation compatible
     with SQLite; clients retain REST refresh as a recovery path.
     """
+    global _ACTIVE_WEBSOCKETS
     await websocket.accept()
+    reserved_user_id: int | None = None
     try:
         auth_frame = await asyncio.wait_for(websocket.receive_json(), timeout=10)
         if not isinstance(auth_frame, dict) or auth_frame.get("type") != "auth":
@@ -389,6 +396,13 @@ async def conversation_socket(websocket: WebSocket, conversation_id: int):
                 "SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()[0]
+        async with _WEBSOCKET_LOCK:
+            if _ACTIVE_WEBSOCKETS >= MAX_ACTIVE_WEBSOCKETS or _USER_WEBSOCKETS.get(user.id, 0) >= MAX_USER_WEBSOCKETS:
+                await websocket.close(code=4429)
+                return
+            _ACTIVE_WEBSOCKETS += 1
+            _USER_WEBSOCKETS[user.id] = _USER_WEBSOCKETS.get(user.id, 0) + 1
+            reserved_user_id = user.id
         last_id = auth_frame.get("after_id", latest)
         if not isinstance(last_id, int) or last_id < 0:
             last_id = latest
@@ -411,3 +425,12 @@ async def conversation_socket(websocket: WebSocket, conversation_id: int):
         await websocket.close(code=4408)
     except WebSocketDisconnect:
         return
+    finally:
+        if reserved_user_id is not None:
+            async with _WEBSOCKET_LOCK:
+                _ACTIVE_WEBSOCKETS = max(0, _ACTIVE_WEBSOCKETS - 1)
+                remaining = _USER_WEBSOCKETS.get(reserved_user_id, 1) - 1
+                if remaining > 0:
+                    _USER_WEBSOCKETS[reserved_user_id] = remaining
+                else:
+                    _USER_WEBSOCKETS.pop(reserved_user_id, None)
