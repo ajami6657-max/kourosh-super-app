@@ -781,215 +781,24 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     if (uploadingImage || sending) return;
     String? savedPath;
     try {
-      final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 1920);
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery, imageQuality: 85, maxWidth: 1920,
+      );
       if (picked == null) return;
       setState(() { uploadingImage = true; error = null; });
       final bytes = await picked.readAsBytes();
-      if (bytes.length > 8 * 1024 * 1024) throw StateError('حجم تصویر نباید بیشتر از ۸ مگابایت باشد');
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw StateError('حجم تصویر نباید بیشتر از ۸ مگابایت باشد');
+      }
       final directory = await getApplicationDocumentsDirectory();
       final queueDirectory = Directory('${directory.path}/kourosh-image-outbox');
       await queueDirectory.create(recursive: true);
       final stamp = DateTime.now().microsecondsSinceEpoch;
-      final extension = picked.name.contains('.') ? picked.name.split('.').last.toLowerCase() : 'jpg';
-      if (!RegExp(r'^(jpg|jpeg|png|webp)
-
-  Future<void> send() async {
-    final body = composer.text.trim();
-    if (body.isEmpty || sending) return;
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final clientId = 'kourosh-$stamp';
-    final queued = <String, dynamic>{
-      'id': -stamp,
-      'conversation_id': widget.conversationId,
-      'sender_id': widget.currentUserId,
-      'body': body,
-      'client_message_id': clientId,
-      'created_at': stamp ~/ 1000000,
-      'attachment_id': null,
-      'pending': true,
-    };
-    setState(() {
-      sending = true;
-      error = null;
-      pendingMessages = [...pendingMessages, queued];
-    });
-    try {
-      await persistOutbox();
-      composer.clear();
-      await flushOutbox();
-    } catch (e) {
-      if (mounted) setState(() => error = 'پیام در صف ارسال ذخیره نشد: $e');
-    } finally {
-      if (mounted) setState(() => sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title), actions: [
-      if (widget.isGroup) IconButton(onPressed: renameGroup, icon: const Icon(Icons.edit_outlined), tooltip: 'تغییر نام گروه'),
-      IconButton(onPressed: loadMessages, icon: const Icon(Icons.refresh), tooltip: 'دریافت پیام‌های جدید')
-    ]),
-    body: Column(children: [
-      if (!loading && messages.isNotEmpty && hasOlderMessages)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: TextButton.icon(
-            onPressed: loadingOlder ? null : loadOlderMessages,
-            icon: loadingOlder
-              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.history),
-            label: Text(loadingOlder ? 'در حال دریافت...' : 'پیام‌های قدیمی‌تر'),
-          ),
-        ),
-      Expanded(child: loading
-        ? const Center(child: CircularProgressIndicator())
-        : _visibleMessages.isEmpty
-          ? const Center(child: Text('اولین پیام این گفت‌وگو را بفرستید.'))
-          : ListView.builder(
-              controller: scroll,
-              padding: const EdgeInsets.all(12),
-              itemCount: _visibleMessages.length,
-              itemBuilder: (context, index) {
-                final item = Map<String, dynamic>.from(_visibleMessages[index] as Map);
-                final mine = item['sender_id'] == widget.currentUserId;
-                return Align(
-                  alignment: mine ? Alignment.centerLeft : Alignment.centerRight,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 320),
-                    margin: const EdgeInsets.symmetric(vertical: 5),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: mine ? const Color(0xFFDCC5F3) : const Color(0xFFEDE0FA),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (item['image_local_path'] is String || item['attachment_id'] is String) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: item['image_local_path'] is String
-                              ? Image.file(
-                                  File(item['image_local_path'] as String),
-                                  width: 220, height: 180, fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ذخیره‌شده ممکن نیست'))),
-                                )
-                              : Image.network(
-                                  widget.api.url('/chat/attachments/${item['attachment_id']}').toString(),
-                                  headers: widget.api.authHeaders(widget.token),
-                                  width: 220, height: 180, fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ممکن نیست'))),
-                                ),
-                          ),
-                          const SizedBox(height: 6),
-                        ],
-                        if ((item['body'] ?? '').toString() != 'تصویر') Text((item['body'] ?? '').toString()),
-                        const SizedBox(height: 3),
-                        Text(item['pending'] == true ? 'در صف ارسال' : (mine ? 'شما' : 'مخاطب'), style: const TextStyle(fontSize: 10, color: Colors.black54)),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            )),
-      if (error != null) Padding(padding: const EdgeInsets.all(6), child: Text(error!, style: const TextStyle(color: Colors.red))),
-      SafeArea(top: false, child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
-        child: Row(children: [
-          IconButton(
-            onPressed: uploadingImage || sending ? null : pickAndSendImage,
-            tooltip: 'ارسال تصویر',
-            icon: uploadingImage ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.image_outlined),
-          ),
-          Expanded(child: TextField(
-            controller: composer,
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => send(),
-            decoration: const InputDecoration(hintText: 'پیام خود را بنویسید...', border: OutlineInputBorder()),
-          )),
-          const SizedBox(width: 8),
-          IconButton.filled(onPressed: sending ? null : send, icon: sending
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.send_rounded)),
-        ]),
-      )),
-    ]),
-  );
-}
-
-class ProfilePage extends StatefulWidget {
-  const ProfilePage({required this.api,required this.token,required this.onLogout,super.key});
-  final Api api; final String token; final VoidCallback onLogout;
-  @override
-  State<ProfilePage> createState()=>_ProfilePageState();
-}
-class _ProfilePageState extends State<ProfilePage> {
-  final name=TextEditingController(), avatar=TextEditingController();
-  bool loading=true,saving=false;
-  String? email,error,message;
-  @override
-  void initState(){super.initState();load();}
-  @override
-  void dispose(){name.dispose();avatar.dispose();super.dispose();}
-  Future<void> load() async {
-    try {
-      final data=await widget.api.me(widget.token);
-      if(!mounted)return;
-      setState(() {email=data['email']?.toString();name.text=(data['display_name']??'').toString();avatar.text=(data['avatar_url']??'').toString();loading=false;});
-    } catch(e) {if(mounted)setState(() { error = e.toString(); loading = false; });}
-  }
-  Future<void> save() async {
-    setState(() { saving = true; error = null; message = null; });
-    try {
-      await widget.api.patch(widget.token, {'display_name':name.text.trim().isEmpty?null:name.text.trim(),'avatar_url':avatar.text.trim().isEmpty?null:avatar.text.trim()});
-      if(mounted)setState(() { message = 'پروفایل ذخیره شد.'; });
-    } catch(e) {if(mounted)setState(() { error = e.toString(); });}
-    finally {if(mounted)setState(() { saving = false; });}
-  }
-  @override
-  Widget build(BuildContext context) {
-    if(loading)return const Scaffold(body:Center(child:CircularProgressIndicator()));
-    return Scaffold(appBar:AppBar(title:const Text('حساب کاربری'),actions:[IconButton(onPressed:widget.onLogout,icon:const Icon(Icons.logout))]),
-      body:ListView(padding:const EdgeInsets.all(24),children:[
-        const CircleAvatar(radius:40,child:Icon(Icons.person_outline,size:44)),
-        const SizedBox(height:12),
-        Text(email??'',textAlign:TextAlign.center),
-        const SizedBox(height:24),
-        TextField(controller:name,maxLength:50,decoration:const InputDecoration(labelText:'نام نمایشی',prefixIcon:Icon(Icons.badge_outlined))),
-        const SizedBox(height:12),
-        TextField(controller:avatar,keyboardType:TextInputType.url,decoration:const InputDecoration(labelText:'نشانی تصویر پروفایل (اختیاری)',prefixIcon:Icon(Icons.image_outlined))),
-        if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
-        if(message!=null)Text(message!,style:const TextStyle(color:brand)),
-        const SizedBox(height:12),
-        FilledButton(onPressed:saving?null:save,child:saving?const CircularProgressIndicator():const Text('ذخیره پروفایل')),
-        const SizedBox(height:24),
-        ListTile(
-          leading: const Icon(Icons.chat_outlined),
-          title: const Text('پیام‌رسان کوروش'),
-          subtitle: const Text('جست‌وجوی افراد و گفت‌وگوی متنی'),
-          trailing: const Icon(Icons.chevron_left),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => ChatHubPage(api: widget.api, token: widget.token),
-          )),
-        ),
-        ListTile(
-          leading: const Icon(Icons.storefront_outlined, color: Color(0xFFD6A53B)),
-          title: const Text('بازارینو'),
-          subtitle: const Text('خریدوفروش، جست‌وجوی کالا و آگهی‌ها'),
-          trailing: const Icon(Icons.chevron_left),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const BazarinoPage(),
-          )),
-        ),
-        const ListTile(leading:Icon(Icons.people_outline),title:Text('شبکه اجتماعی'),subtitle:Text('در مرحله توسعه')),
-        const ListTile(leading:Icon(Icons.smart_toy_outlined),title:Text('دستیار هوشمند'),subtitle:Text('در مرحله توسعه')),
-      ]));
-  }
-}
-).hasMatch(extension)) throw StateError('فرمت تصویر پشتیبانی نمی‌شود');
+      final extension = picked.name.contains('.')
+          ? picked.name.split('.').last.toLowerCase() : 'jpg';
+      if (!{'jpg', 'jpeg', 'png', 'webp'}.contains(extension)) {
+        throw StateError('فرمت تصویر پشتیبانی نمی‌شود');
+      }
       final file = File('${queueDirectory.path}/$stamp.$extension');
       await file.writeAsBytes(bytes, flush: true);
       savedPath = file.path;
@@ -1092,15 +901,21 @@ class _ProfilePageState extends State<ProfilePage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (item['attachment_id'] is String) ...[
+                        if (item['image_local_path'] is String || item['attachment_id'] is String) ...[
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: Image.network(
-                              widget.api.url('/chat/attachments/${item['attachment_id']}').toString(),
-                              headers: widget.api.authHeaders(widget.token),
-                              width: 220, height: 180, fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ممکن نیست'))),
-                            ),
+                            child: item['image_local_path'] is String
+                              ? Image.file(
+                                  File(item['image_local_path'] as String),
+                                  width: 220, height: 180, fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ذخیره‌شده ممکن نیست'))),
+                                )
+                              : Image.network(
+                                  widget.api.url('/chat/attachments/${item['attachment_id']}').toString(),
+                                  headers: widget.api.authHeaders(widget.token),
+                                  width: 220, height: 180, fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox(width: 220, height: 100, child: Center(child: Text('نمایش تصویر ممکن نیست'))),
+                                ),
                           ),
                           const SizedBox(height: 6),
                         ],
