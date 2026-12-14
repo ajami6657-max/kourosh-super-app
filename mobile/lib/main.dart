@@ -502,10 +502,10 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   List<dynamic> get _visibleMessages {
     final items = <dynamic>[...messages, ...pendingMessages];
     items.sort((a, b) {
-      final left = (a as Map)['created_at'] as int? ?? 0;
-      final right = (b as Map)['created_at'] as int? ?? 0;
+      final left = a['created_at'] as int? ?? 0;
+      final right = b['created_at'] as int? ?? 0;
       if (left != right) return left.compareTo(right);
-      return ((a as Map)['id'] as int).compareTo((b as Map)['id'] as int);
+      return (a['id'] as int).compareTo(b['id'] as int);
     });
     return items;
   }
