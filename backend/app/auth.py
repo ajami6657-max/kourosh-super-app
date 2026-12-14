@@ -15,9 +15,11 @@ import time
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, HttpUrl
+
+from app.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 bearer = HTTPBearer(auto_error=False)
@@ -146,7 +148,8 @@ def current_user(
 
 
 @router.post("/register", response_model=UserPublic, status_code=201)
-def register(data: Credentials):
+def register(data: Credentials, request: Request):
+    enforce_rate_limit(request, "auth-register", 5, 60 * 60)
     email = data.email.strip().lower()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         raise HTTPException(status_code=422, detail="A valid email address is required.")
@@ -166,7 +169,8 @@ def register(data: Credentials):
 
 
 @router.post("/login")
-def login(data: Credentials):
+def login(data: Credentials, request: Request):
+    enforce_rate_limit(request, "auth-login", 10, 15 * 60)
     email = data.email.strip().lower()
     with connect() as con:
         row = con.execute(
