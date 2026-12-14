@@ -46,8 +46,8 @@ class Api {
     WebSocket.connect(
       websocketUrl('/chat/ws/$conversationId').toString(),
       headers: authHeaders(token),
-      pingInterval: const Duration(seconds: 25),
     ).then((socket) {
+      socket.pingInterval = const Duration(seconds: 25);
       socket.add(jsonEncode({'type': 'auth', 'token': token, 'after_id': afterId}));
       return socket;
     });
