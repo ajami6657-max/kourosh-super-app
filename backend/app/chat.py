@@ -277,13 +277,13 @@ def list_messages(
         require_member(con, conversation_id, user.id)
         if before_id is None:
             rows = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+                SELECT id, conversation_id, sender_id, body, client_message_id, created_at, attachment_id
                 FROM chat_messages WHERE conversation_id = ?
                 ORDER BY id DESC LIMIT ?
             """, (conversation_id, limit)).fetchall()
         else:
             rows = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+                SELECT id, conversation_id, sender_id, body, client_message_id, created_at, attachment_id
                 FROM chat_messages WHERE conversation_id = ? AND id < ?
                 ORDER BY id DESC LIMIT ?
             """, (conversation_id, before_id, limit)).fetchall()
@@ -312,7 +312,7 @@ def send_message(
                 raise HTTPException(status_code=404, detail="Attachment not found in this conversation.")
         if data.client_message_id:
             existing = con.execute("""
-                SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+                SELECT id, conversation_id, sender_id, body, client_message_id, created_at, attachment_id
                 FROM chat_messages WHERE sender_id = ? AND client_message_id = ?
             """, (user.id, data.client_message_id)).fetchone()
             if existing is not None:
@@ -325,7 +325,7 @@ def send_message(
             VALUES (?, ?, ?, ?, ?, ?)
         """, (conversation_id, user.id, body, data.client_message_id, now, data.attachment_id))
         row = con.execute("""
-            SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+            SELECT id, conversation_id, sender_id, body, client_message_id, created_at, attachment_id
             FROM chat_messages WHERE id = ?
         """, (cursor.lastrowid,)).fetchone()
     return dict(row)
@@ -412,7 +412,7 @@ async def conversation_socket(websocket: WebSocket, conversation_id: int):
         while True:
             with connect() as con:
                 rows = con.execute(
-                    """SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+                    """SELECT id, conversation_id, sender_id, body, client_message_id, created_at, attachment_id
                        FROM chat_messages
                        WHERE conversation_id = ? AND id > ?
                        ORDER BY id ASC LIMIT 100""",
