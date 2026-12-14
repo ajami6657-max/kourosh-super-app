@@ -332,3 +332,63 @@ def test_image_upload_rate_limit_is_per_user(tmp_path, monkeypatch):
         files={"file": ("member.png", png, "image/png")},
     )
     assert other_member_upload.status_code == 201
+
+
+
+def test_message_history_paginates_without_gaps_or_duplicates():
+    _, alice_token = register_and_login("pagination-alice")
+    bob_id, bob_token = register_and_login("pagination-bob")
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {alice_token}"},
+        json={"participant_ids": [bob_id]},
+    )
+    assert created.status_code == 201
+    conversation_id = created.json()["id"]
+    headers = {"Authorization": f"Bearer {alice_token}"}
+
+    sent_ids = []
+    for index in range(5):
+        sent = client.post(
+            f"/chat/conversations/{conversation_id}/messages",
+            headers=headers,
+            json={"body": f"pagination-{index}", "client_message_id": f"pagination-{index}"},
+        )
+        assert sent.status_code == 201
+        sent_ids.append(sent.json()["id"])
+
+    newest = client.get(
+        f"/chat/conversations/{conversation_id}/messages",
+        params={"limit": 2},
+        headers=headers,
+    )
+    assert newest.status_code == 200
+    newest_items = newest.json()["items"]
+    assert [item["id"] for item in newest_items] == sent_ids[-2:]
+
+    older = client.get(
+        f"/chat/conversations/{conversation_id}/messages",
+        params={"limit": 2, "before_id": newest_items[0]["id"]},
+        headers=headers,
+    )
+    assert older.status_code == 200
+    older_items = older.json()["items"]
+    assert [item["id"] for item in older_items] == sent_ids[-4:-2]
+    assert set(item["id"] for item in older_items).isdisjoint(
+        item["id"] for item in newest_items
+    )
+
+    oldest = client.get(
+        f"/chat/conversations/{conversation_id}/messages",
+        params={"limit": 2, "before_id": older_items[0]["id"]},
+        headers={"Authorization": f"Bearer {bob_token}"},
+    )
+    assert oldest.status_code == 200
+    assert [item["id"] for item in oldest.json()["items"]] == sent_ids[:1]
+
+    invalid_limit = client.get(
+        f"/chat/conversations/{conversation_id}/messages",
+        params={"limit": 101},
+        headers=headers,
+    )
+    assert invalid_limit.status_code == 422
