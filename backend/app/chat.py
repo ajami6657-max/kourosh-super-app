@@ -3,17 +3,18 @@
 This messaging slice supports text and authenticated image attachments. Realtime delivery and E2E
 encryption are deliberately not advertised as implemented yet.
 """
+import asyncio
 import os
 import time
 import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.auth import UserPublic, connect, current_user
+from app.auth import UserPublic, connect, current_user, user_from_token
 from app.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["messaging"])
@@ -353,3 +354,60 @@ def search_users(
             (user.id, query, query, limit),
         ).fetchall()
     return {"items": [dict(row) for row in rows]}
+
+
+@router.websocket("/ws/{conversation_id}")
+async def conversation_socket(websocket: WebSocket, conversation_id: int):
+    """Authenticated low-frequency WebSocket delivery for an open conversation.
+
+    The bearer token is sent in the first WebSocket frame, never in the URL.
+    A short database poll keeps this single-process implementation compatible
+    with SQLite; clients retain REST refresh as a recovery path.
+    """
+    await websocket.accept()
+    try:
+        auth_frame = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+        if not isinstance(auth_frame, dict) or auth_frame.get("type") != "auth":
+            await websocket.close(code=4401)
+            return
+        token = auth_frame.get("token")
+        if not isinstance(token, str) or not token:
+            await websocket.close(code=4401)
+            return
+        try:
+            user = user_from_token(token)
+        except HTTPException:
+            await websocket.close(code=4401)
+            return
+        with connect() as con:
+            try:
+                require_member(con, conversation_id, user.id)
+            except HTTPException:
+                await websocket.close(code=4404)
+                return
+            latest = con.execute(
+                "SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()[0]
+        last_id = auth_frame.get("after_id", latest)
+        if not isinstance(last_id, int) or last_id < 0:
+            last_id = latest
+        await websocket.send_json({"type": "ready", "last_message_id": last_id})
+        while True:
+            with connect() as con:
+                rows = con.execute(
+                    """SELECT id, conversation_id, sender_id, body, created_at, attachment_id
+                       FROM chat_messages
+                       WHERE conversation_id = ? AND id > ?
+                       ORDER BY id ASC LIMIT 100""",
+                    (conversation_id, last_id),
+                ).fetchall()
+            for row in rows:
+                payload = dict(row)
+                await websocket.send_json({"type": "message", "message": payload})
+                last_id = payload["id"]
+            await asyncio.sleep(2)
+    except asyncio.TimeoutError:
+        await websocket.close(code=4408)
+    except WebSocketDisconnect:
+        return
