@@ -504,7 +504,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     // WebSocket is primary; periodic REST refresh remains as a weak-network recovery path.
     _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_socket == null || _socket!.readyState != WebSocket.open) {
-        connectSocket();
+        scheduleSocketReconnect();
       } else {
         loadMessages(silent: true);
       }
