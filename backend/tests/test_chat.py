@@ -1,8 +1,17 @@
 import os
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    from app import rate_limit
+    rate_limit._BUCKETS.clear()
+    yield
+    rate_limit._BUCKETS.clear()
 
 
 def register_and_login(tag: str) -> tuple[int, str]:
