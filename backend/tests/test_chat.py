@@ -56,6 +56,7 @@ def test_private_conversation_and_idempotent_message():
     )
     assert sent.status_code == 201
     message_id = sent.json()["id"]
+    assert sent.json()["client_message_id"] == "local-001"
 
     retried = client.post(
         f"/chat/conversations/{conversation_id}/messages",
@@ -72,6 +73,7 @@ def test_private_conversation_and_idempotent_message():
     assert history.status_code == 200
     assert len(history.json()["items"]) == 1
     assert history.json()["items"][0]["body"] == "سلام کوروش"
+    assert history.json()["items"][0]["client_message_id"] == "local-001"
 
     outsider_id, outsider_token = register_and_login("outsider")
     forbidden = client.get(
