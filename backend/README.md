@@ -35,6 +35,10 @@ provided by the `kourosh_data` volume.
 - Browser origins are denied by default. Set `KOUROSH_CORS_ORIGINS` to a comma-separated
   allowlist of exact trusted origins when a browser frontend is deployed. Native Android
   clients do not require browser CORS.
-- Configure HTTPS, rate limiting, email verification, password reset and production
-  database backups before public launch.
+- Basic in-process rate limits currently protect registration (5/hour per client IP),
+  login (10/15 minutes per client IP), and message sending (30/minute per account).
+  These counters reset on restart and are not shared across workers; enforce equivalent
+  limits at the production gateway or with a shared store such as Redis.
+- Configure HTTPS, email verification, password reset and production database backups
+  before public launch.
 - This is an initial account foundation, not a production security audit.
