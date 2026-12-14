@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -465,21 +466,44 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final composer = TextEditingController();
   final scroll = ScrollController();
   List<dynamic> messages = [];
-  bool loading = true, sending = false, uploadingImage = false;
+  bool loading = true, sending = false, uploadingImage = false, _refreshing = false;
+  Timer? _refreshTimer;
   String? error;
   late String title;
 
   @override
-  void initState() { super.initState(); title = widget.title; loadMessages(); }
+  void initState() {
+    super.initState();
+    title = widget.title;
+    loadMessages();
+    // Lightweight foreground polling: no background service or always-on socket.
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) => loadMessages(silent: true));
+  }
   @override
-  void dispose() { composer.dispose(); scroll.dispose(); super.dispose(); }
+  void dispose() {
+    _refreshTimer?.cancel();
+    composer.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
 
-  Future<void> loadMessages() async {
+  Future<void> loadMessages({bool silent = false}) async {
+    if (_refreshing) return;
+    _refreshing = true;
     try {
       final result = await widget.api.messages(widget.token, widget.conversationId);
-      if (mounted) setState(() { messages = (result['items'] as List?) ?? []; loading = false; error = null; });
+      if (mounted) setState(() {
+        messages = (result['items'] as List?) ?? [];
+        loading = false;
+        if (!silent) error = null;
+      });
     } catch (e) {
-      if (mounted) setState(() { loading = false; error = e.toString(); });
+      if (mounted) setState(() {
+        loading = false;
+        if (!silent) error = e.toString();
+      });
+    } finally {
+      _refreshing = false;
     }
   }
 
