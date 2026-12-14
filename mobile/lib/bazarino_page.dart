@@ -217,6 +217,74 @@ class _BazarinoPageState extends State<BazarinoPage> {
     return result;
   }
 
+  Future<void> _sellerActions() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.add_box_outlined), title: const Text('ثبت کالای جدید'),
+          onTap: () => Navigator.pop(ctx, 'create')),
+        ListTile(leading: const Icon(Icons.inventory_2_outlined), title: const Text('مدیریت کالاهای من'),
+          onTap: () => Navigator.pop(ctx, 'manage')),
+      ])),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'create') {
+      await _createListing();
+    } else {
+      await _manageListings();
+    }
+  }
+
+  Future<void> _manageListings() async {
+    try {
+      final decoded = _decode(await _request('GET', 'listings/mine', authenticated: true));
+      final raw = decoded is List ? decoded : decoded is Map ? (decoded['items'] ?? decoded['data'] ?? []) : [];
+      final rows = raw is List ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('کالاهای من'),
+          content: SizedBox(width: double.maxFinite, child: rows.isEmpty
+            ? const Text('هنوز کالایی ثبت نکرده‌اید.')
+            : ListView.separated(shrinkWrap: true, itemCount: rows.length,
+                separatorBuilder: (_, __) => const Divider(),
+                itemBuilder: (context, index) {
+                  final item = rows[index];
+                  final id = item['id']?.toString() ?? '';
+                  final title = (item['title'] ?? 'کالای بدون عنوان').toString();
+                  final status = (item['status'] ?? '').toString();
+                  final price = (item['price'] ?? '').toString();
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(title),
+                    subtitle: Text([price, status].where((v) => v.isNotEmpty).join(' • ')),
+                    trailing: status == 'ARCHIVED' || id.isEmpty ? null : IconButton(
+                      tooltip: 'بایگانی کالا',
+                      icon: const Icon(Icons.archive_outlined),
+                      onPressed: () async {
+                        try {
+                          _decode(await _request('PATCH', 'listings/$id/archive', authenticated: true));
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('کالا بایگانی شد.')));
+                            await _manageListings();
+                          }
+                        } catch (e) {
+                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('بایگانی ناموفق: $e')));
+                        }
+                      },
+                    ),
+                  );
+                })),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('بستن'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('دریافت کالاهای شما ناموفق بود: $e')));
+    }
+  }
+
   Future<void> _sellerPanel() async {
     if (_token == null) { await _authenticate(register: false); if (_token == null) return; }
     if (!mounted || _sellerBusy) return;
@@ -226,7 +294,7 @@ class _BazarinoPageState extends State<BazarinoPage> {
       final response = await _request('GET', 'stores/me', authenticated: true);
       store = _decode(response);
       if (store is! Map || store.isEmpty) throw Exception('فروشگاه در پاسخ سرور یافت نشد.');
-      if (mounted) await _createListing();
+      if (mounted) await _sellerActions();
     } catch (e) {
       final message = e.toString();
       if (message.contains('404') || message.toLowerCase().contains('not found') || message.contains('یافت نشد')) {
@@ -240,7 +308,7 @@ class _BazarinoPageState extends State<BazarinoPage> {
               'name': data['name'], 'description': data['description'],
               'countryCode': 'IR', 'defaultCurrency': 'IRR',
             }));
-            if (mounted) await _createListing();
+            if (mounted) await _sellerActions();
           } catch (err) {
             if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('ساخت فروشگاه ناموفق: $err')));
           }
