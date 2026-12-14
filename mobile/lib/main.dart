@@ -90,7 +90,7 @@ class Api {
     return decode(await http.Response.fromStream(streamed));
   }
   Future<Map<String, dynamic>> sendMessage(String token, int conversationId, String body, String clientMessageId, {String? attachmentId}) async =>
-    decode(await client.post(url('/chat/conversations/$conversationId/messages'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'body':body,'client_message_id':clientMessageId, if (attachmentId != null) 'attachment_id':attachmentId})));
+    decode(await client.post(url('/chat/conversations/$conversationId/messages'), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'}, body: jsonEncode({'body':body,'client_message_id':clientMessageId, if (attachmentId != null) 'attachment_id':attachmentId})).timeout(const Duration(seconds: 20)));
 }
 
 class AuthGate extends StatefulWidget {
@@ -485,6 +485,9 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final composer = TextEditingController();
   final scroll = ScrollController();
   List<dynamic> messages = [];
+  final FlutterSecureStorage _outboxStorage = const FlutterSecureStorage();
+  List<Map<String, dynamic>> pendingMessages = [];
+  bool _flushingOutbox = false;
   bool loading = true, sending = false, uploadingImage = false, _refreshing = false;
   bool loadingOlder = false, hasOlderMessages = true;
   bool _socketConnecting = false;
@@ -495,14 +498,26 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   StreamSubscription<dynamic>? _socketSubscription;
   String? error;
   late String title;
+  String get _outboxKey => 'kourosh_chat_outbox_${widget.currentUserId}_${widget.conversationId}';
+  List<dynamic> get _visibleMessages {
+    final items = <dynamic>[...messages, ...pendingMessages];
+    items.sort((a, b) {
+      final left = (a as Map)['created_at'] as int? ?? 0;
+      final right = (b as Map)['created_at'] as int? ?? 0;
+      if (left != right) return left.compareTo(right);
+      return ((a as Map)['id'] as int).compareTo((b as Map)['id'] as int);
+    });
+    return items;
+  }
 
   @override
   void initState() {
     super.initState();
     title = widget.title;
-    loadMessages().then((_) => connectSocket());
+    restoreOutbox().then((_) => loadMessages()).then((_) => connectSocket());
     // WebSocket is primary; periodic REST refresh remains as a weak-network recovery path.
     _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      flushOutbox();
       if (_socket == null || _socket!.readyState != WebSocket.open) {
         scheduleSocketReconnect();
       } else {
@@ -530,6 +545,71 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       _reconnectTimer = null;
       connectSocket();
     });
+  }
+
+  Future<void> restoreOutbox() async {
+    try {
+      final raw = await _outboxStorage.read(key: _outboxKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final restored = decoded.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+      if (mounted) setState(() => pendingMessages = restored);
+    } catch (_) {
+      // A damaged local queue must not prevent the conversation from opening.
+    }
+  }
+
+  Future<void> persistOutbox() async {
+    if (pendingMessages.isEmpty) {
+      await _outboxStorage.delete(key: _outboxKey);
+    } else {
+      await _outboxStorage.write(key: _outboxKey, value: jsonEncode(pendingMessages));
+    }
+  }
+
+  Future<void> reconcileOutbox(List<dynamic> serverMessages) async {
+    final confirmed = serverMessages
+        .whereType<Map>()
+        .map((item) => item['client_message_id'])
+        .whereType<String>()
+        .toSet();
+    if (confirmed.isEmpty || pendingMessages.isEmpty) return;
+    final remaining = pendingMessages
+        .where((item) => !confirmed.contains(item['client_message_id']))
+        .toList();
+    if (remaining.length == pendingMessages.length) return;
+    if (mounted) setState(() => pendingMessages = remaining);
+    await persistOutbox();
+  }
+
+  Future<void> flushOutbox() async {
+    if (_flushingOutbox || pendingMessages.isEmpty || widget.api.baseUrl.isEmpty) return;
+    _flushingOutbox = true;
+    try {
+      for (final queued in List<Map<String, dynamic>>.from(pendingMessages)) {
+        try {
+          await widget.api.sendMessage(
+            widget.token,
+            widget.conversationId,
+            queued['body'] as String,
+            queued['client_message_id'] as String,
+          );
+          if (mounted) {
+            setState(() => pendingMessages.removeWhere(
+              (item) => item['client_message_id'] == queued['client_message_id'],
+            ));
+          }
+          await persistOutbox();
+        } catch (_) {
+          // Keep this item and all later items; retry with the same id for server-side idempotency.
+          break;
+        }
+      }
+      if (mounted) await loadMessages(silent: true);
+    } finally {
+      _flushingOutbox = false;
+    }
   }
 
   Future<void> connectSocket() async {
@@ -587,6 +667,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     try {
       final result = await widget.api.messages(widget.token, widget.conversationId);
       final fetched = (result['items'] as List?) ?? [];
+      await reconcileOutbox(fetched);
       if (mounted) setState(() {
         final knownIds = messages.map((item) => (item as Map)['id']).toSet();
         final merged = [...messages];
@@ -686,14 +767,29 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   Future<void> send() async {
     final body = composer.text.trim();
     if (body.isEmpty || sending) return;
-    setState(() { sending = true; error = null; });
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final clientId = 'kourosh-$stamp';
+    final queued = <String, dynamic>{
+      'id': -stamp,
+      'conversation_id': widget.conversationId,
+      'sender_id': widget.currentUserId,
+      'body': body,
+      'client_message_id': clientId,
+      'created_at': stamp ~/ 1000000,
+      'attachment_id': null,
+      'pending': true,
+    };
+    setState(() {
+      sending = true;
+      error = null;
+      pendingMessages = [...pendingMessages, queued];
+    });
     try {
-      final id = '${DateTime.now().microsecondsSinceEpoch}';
-      await widget.api.sendMessage(widget.token, widget.conversationId, body, id);
+      await persistOutbox();
       composer.clear();
-      await loadMessages();
+      await flushOutbox();
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = 'پیام در صف ارسال ذخیره نشد: $e');
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -719,14 +815,14 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         ),
       Expanded(child: loading
         ? const Center(child: CircularProgressIndicator())
-        : messages.isEmpty
+        : _visibleMessages.isEmpty
           ? const Center(child: Text('اولین پیام این گفت‌وگو را بفرستید.'))
           : ListView.builder(
               controller: scroll,
               padding: const EdgeInsets.all(12),
-              itemCount: messages.length,
+              itemCount: _visibleMessages.length,
               itemBuilder: (context, index) {
-                final item = Map<String, dynamic>.from(messages[index] as Map);
+                final item = Map<String, dynamic>.from(_visibleMessages[index] as Map);
                 final mine = item['sender_id'] == widget.currentUserId;
                 return Align(
                   alignment: mine ? Alignment.centerLeft : Alignment.centerRight,
@@ -755,7 +851,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
                         ],
                         if ((item['body'] ?? '').toString() != 'تصویر') Text((item['body'] ?? '').toString()),
                         const SizedBox(height: 3),
-                        Text(mine ? 'شما' : 'مخاطب', style: const TextStyle(fontSize: 10, color: Colors.black54)),
+                        Text(item['pending'] == true ? 'در صف ارسال' : (mine ? 'شما' : 'مخاطب'), style: const TextStyle(fontSize: 10, color: Colors.black54)),
                       ],
                     ),
                   ),
