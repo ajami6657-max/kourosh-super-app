@@ -576,12 +576,21 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         .whereType<String>()
         .toSet();
     if (confirmed.isEmpty || pendingMessages.isEmpty) return;
+    final removed = pendingMessages
+        .where((item) => confirmed.contains(item['client_message_id']))
+        .toList();
     final remaining = pendingMessages
         .where((item) => !confirmed.contains(item['client_message_id']))
         .toList();
     if (remaining.length == pendingMessages.length) return;
     if (mounted) setState(() => pendingMessages = remaining);
     await persistOutbox();
+    for (final item in removed) {
+      final localPath = item['image_local_path'];
+      if (localPath is String && localPath.isNotEmpty) {
+        try { await File(localPath).delete(); } catch (_) {}
+      }
+    }
   }
 
   Future<void> flushOutbox() async {
