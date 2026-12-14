@@ -8,10 +8,14 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def reset_rate_limits():
-    from app import rate_limit
+    from app import rate_limit, chat
     rate_limit._BUCKETS.clear()
+    chat._ACTIVE_WEBSOCKETS = 0
+    chat._USER_WEBSOCKETS.clear()
     yield
     rate_limit._BUCKETS.clear()
+    chat._ACTIVE_WEBSOCKETS = 0
+    chat._USER_WEBSOCKETS.clear()
 
 
 def register_and_login(tag: str) -> tuple[int, str]:
@@ -260,3 +264,32 @@ def test_websocket_rejects_invalid_token():
         socket.send_json({"type": "auth", "token": "invalid"})
         with pytest.raises(Exception):
             socket.receive_json()
+
+
+def test_websocket_limits_concurrent_connections_per_user(monkeypatch):
+    from app import chat
+
+    monkeypatch.setattr(chat, "MAX_USER_WEBSOCKETS", 1)
+    alice_id, alice_token = register_and_login("socket-limit-alice")
+    bob_id, bob_token = register_and_login("socket-limit-bob")
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {alice_token}"},
+        json={"participant_ids": [bob_id]},
+    )
+    conversation_id = created.json()["id"]
+
+    with client.websocket_connect(f"/chat/ws/{conversation_id}") as first:
+        first.send_json({"type": "auth", "token": alice_token, "after_id": 0})
+        assert first.receive_json()["type"] == "ready"
+
+        with client.websocket_connect(f"/chat/ws/{conversation_id}") as second:
+            second.send_json({"type": "auth", "token": alice_token, "after_id": 0})
+            with pytest.raises(Exception):
+                second.receive_json()
+
+        assert chat._ACTIVE_WEBSOCKETS == 1
+        assert chat._USER_WEBSOCKETS[alice_id] == 1
+
+    assert chat._ACTIVE_WEBSOCKETS == 0
+    assert alice_id not in chat._USER_WEBSOCKETS
