@@ -113,18 +113,15 @@ def create_token(user_id: int) -> str:
     return f"{body}.{b64encode(signature)}"
 
 
-def current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
-) -> UserPublic:
+def user_from_token(token: str) -> UserPublic:
+    """Validate a bearer token without depending on an HTTP request object."""
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired access token.",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise unauthorized
     try:
-        header, payload, signature = credentials.credentials.split(".")
+        header, payload, signature = token.split(".")
         body = f"{header}.{payload}"
         expected = hmac.new(token_secret(), body.encode("ascii"), hashlib.sha256).digest()
         if not hmac.compare_digest(expected, b64decode(signature)):
@@ -145,6 +142,18 @@ def current_user(
     if row is None:
         raise unauthorized
     return UserPublic(**dict(row))
+
+
+def current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> UserPublic:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user_from_token(credentials.credentials)
 
 
 @router.post("/register", response_model=UserPublic, status_code=201)
