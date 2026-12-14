@@ -293,3 +293,42 @@ def test_websocket_limits_concurrent_connections_per_user(monkeypatch):
 
     assert chat._ACTIVE_WEBSOCKETS == 0
     assert alice_id not in chat._USER_WEBSOCKETS
+
+
+def test_image_upload_rate_limit_is_per_user(tmp_path, monkeypatch):
+    from app import chat
+
+    monkeypatch.setattr(chat, "UPLOAD_DIR", tmp_path)
+    owner_id, owner_token = register_and_login("upload-limit-owner")
+    member_id, member_token = register_and_login("upload-limit-member")
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        json={"participant_ids": [member_id]},
+    )
+    conversation_id = created.json()["id"]
+    headers = {"Authorization": f"Bearer {owner_token}"}
+    png = b"\x89PNG\r\n\x1a\n" + b"test-image"
+
+    for index in range(10):
+        uploaded = client.post(
+            f"/chat/conversations/{conversation_id}/attachments",
+            headers=headers,
+            files={"file": (f"sample-{index}.png", png, "image/png")},
+        )
+        assert uploaded.status_code == 201
+
+    blocked = client.post(
+        f"/chat/conversations/{conversation_id}/attachments",
+        headers=headers,
+        files={"file": ("sample-blocked.png", png, "image/png")},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+    other_member_upload = client.post(
+        f"/chat/conversations/{conversation_id}/attachments",
+        headers={"Authorization": f"Bearer {member_token}"},
+        files={"file": ("member.png", png, "image/png")},
+    )
+    assert other_member_upload.status_code == 201
