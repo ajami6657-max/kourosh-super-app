@@ -229,7 +229,7 @@ class _BazarinoPageState extends State<BazarinoPage> {
       if (mounted) await _createListing();
     } catch (e) {
       final message = e.toString();
-      if (message.contains('404') || message.toLowerCase().contains('not found')) {
+      if (message.contains('404') || message.toLowerCase().contains('not found') || message.contains('یافت نشد')) {
         final data = await _textForm(title: 'ساخت فروشگاه رایگان', fields: [
           (key: 'name', label: 'نام فروشگاه', type: TextInputType.text, required: true),
           (key: 'description', label: 'توضیحات فروشگاه', type: TextInputType.text, required: false),
