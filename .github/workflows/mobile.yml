@@ -55,7 +55,7 @@ jobs:
               raise SystemExit("Gradle plugin repositories block was not found")
           content = content.replace(
               marker,
-              marker + '\n        maven { url = uri("https://repo1.maven.org/maven2") }',
+              marker + '\n        maven { url = uri("https://repo.huaweicloud.com/repository/maven/") }\n        maven { url = uri("https://repo1.maven.org/maven2") }',
               1,
           )
           path.write_text(content)
