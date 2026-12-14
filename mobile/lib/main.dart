@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -487,6 +488,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   bool loading = true, sending = false, uploadingImage = false, _refreshing = false;
   bool loadingOlder = false, hasOlderMessages = true;
   bool _socketConnecting = false;
+  int _reconnectAttempt = 0;
+  Timer? _reconnectTimer;
   Timer? _refreshTimer;
   WebSocket? _socket;
   StreamSubscription<dynamic>? _socketSubscription;
@@ -510,6 +513,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _reconnectTimer?.cancel();
     _socketSubscription?.cancel();
     _socket?.close();
     composer.dispose();
@@ -517,8 +521,21 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     super.dispose();
   }
 
+  void scheduleSocketReconnect() {
+    if (!mounted || widget.api.baseUrl.isEmpty || _reconnectTimer?.isActive == true) return;
+    final seconds = math.min(30, 2 * (1 << _reconnectAttempt));
+    final jitterMs = math.Random().nextInt(1000);
+    _reconnectAttempt = math.min(_reconnectAttempt + 1, 4);
+    _reconnectTimer = Timer(Duration(milliseconds: seconds * 1000 + jitterMs), () {
+      _reconnectTimer = null;
+      connectSocket();
+    });
+  }
+
   Future<void> connectSocket() async {
     if (_socketConnecting || !mounted || widget.api.baseUrl.isEmpty) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     if (_socket != null && _socket!.readyState == WebSocket.open) return;
     _socketConnecting = true;
     try {
@@ -533,6 +550,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         return;
       }
       _socket = socket;
+      _reconnectAttempt = 0;
+      _socketSubscription?.cancel();
       _socketSubscription = socket.listen((dynamic raw) {
         try {
           final event = jsonDecode(raw as String) as Map<String, dynamic>;
@@ -549,11 +568,14 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         }
       }, onError: (_) {
         _socket = null;
+        scheduleSocketReconnect();
       }, onDone: () {
         _socket = null;
+        scheduleSocketReconnect();
       });
     } catch (_) {
       _socket = null;
+      scheduleSocketReconnect();
     } finally {
       _socketConnecting = false;
     }
