@@ -225,3 +225,38 @@ def test_image_attachment_requires_membership_and_is_bound_to_message(tmp_path, 
         files={"file": ("fake.txt", b"not-an-image", "image/png")},
     )
     assert wrong_type.status_code == 415
+
+
+def test_authenticated_websocket_receives_new_messages():
+    alice_id, alice_token = register_and_login("socket-alice")
+    bob_id, bob_token = register_and_login("socket-bob")
+    created = client.post(
+        "/chat/conversations",
+        headers={"Authorization": f"Bearer {alice_token}"},
+        json={"participant_ids": [bob_id]},
+    )
+    assert created.status_code == 201
+    conversation_id = created.json()["id"]
+
+    with client.websocket_connect(f"/chat/ws/{conversation_id}") as socket:
+        socket.send_json({"type": "auth", "token": alice_token, "after_id": 0})
+        ready = socket.receive_json()
+        assert ready["type"] == "ready"
+
+        sent = client.post(
+            f"/chat/conversations/{conversation_id}/messages",
+            headers={"Authorization": f"Bearer {bob_token}"},
+            json={"body": "پیام بلادرنگ کوروش", "client_message_id": "socket-message-1"},
+        )
+        assert sent.status_code == 201
+        event = socket.receive_json()
+        assert event["type"] == "message"
+        assert event["message"]["body"] == "پیام بلادرنگ کوروش"
+        assert event["message"]["sender_id"] == bob_id
+
+
+def test_websocket_rejects_invalid_token():
+    with client.websocket_connect("/chat/ws/1") as socket:
+        socket.send_json({"type": "auth", "token": "invalid"})
+        with pytest.raises(Exception):
+            socket.receive_json()
